@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>픽셀 오피스</title>
+<style>
+  :root { --bg:#1a1c2c; --panel:#262b44; --ink:#f4f4f4; --dim:#94b0c2; --accent:#ffcd75; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  header { display:flex; gap:12px; align-items:center; padding:10px 16px; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .mode { color:var(--dim); font-size:12px; }
+  header a, header button { color:var(--accent); background:none; border:1px solid #3b4566; border-radius:6px; padding:4px 10px; font:inherit; font-size:12px; cursor:pointer; text-decoration:none; }
+  main { display:grid; grid-template-columns: minmax(0, 1fr) 300px; gap:12px; padding:0 16px 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  #wrap { background:#000; border-radius:8px; overflow:hidden; }
+  canvas#view { display:block; width:100%; height:auto; image-rendering: pixelated; }
+  aside { background:var(--panel); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:12px; min-height:0; }
+  aside h2 { font-size:13px; margin:0; color:var(--dim); font-weight:600; }
+  #log { list-style:none; margin:0; padding:0; font-size:12px; max-height:320px; overflow:auto; display:flex; flex-direction:column-reverse; }
+  #log li { padding:3px 0; border-bottom:1px solid #333c57; }
+  #log .who { font-weight:700; }
+  #log .t { color:var(--dim); margin-right:6px; font-variant-numeric: tabular-nums; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:right; padding:3px 4px; border-bottom:1px solid #333c57; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--dim); font-weight:500; }
+</style>
+</head>
+<body>
+<header>
+  <h1>픽셀 오피스</h1>
+  <span class="mode" id="mode"></span>
+  <a href="/?replay=1">다시보기</a>
+  <a href="/">실시간</a>
+  <a href="/game/" target="_blank">만든 게임</a>
+</header>
+<main>
+  <div id="wrap"><canvas id="view"></canvas></div>
+  <aside>
+    <h2>작업 기록</h2>
+    <ul id="log"></ul>
+    <h2>역할별 통계</h2>
+    <table id="stats"><thead><tr><th>역할</th><th>도구</th><th>편집</th><th>읽기</th><th>명령</th></tr></thead><tbody></tbody></table>
+  </aside>
+</main>
+<script src="office.js"></script>
+</body>
+</html>
