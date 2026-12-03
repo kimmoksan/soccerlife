@@ -61,10 +61,11 @@ func _ready() -> void:
 	_build_npcs()
 	_build_player()
 	_build_hud()
-	_toast("%s 감독 부임! 연봉 %s, 계약금 %s 입금." % [
-		career.CLUBS[career.US].name, career.won(career.salary_year), career.won(career.money)])
+	_offers_dialog("감독 커리어의 시작. 세 구단에서 제의가 왔다.", false)  # 시작 구단 고르기
 	if "--demo-match" in args:
-		career.day = 6
+		_take_offer(0)
+		while not career.is_matchday():
+			career.sleep()
 		player.position = Vector3(30 - 12.5, 1, -28)
 		_refresh_hud()
 		_interact("stadium")
@@ -123,10 +124,15 @@ func _interact(id: String) -> void:
 	match id:
 		"home":
 			var msgs: Array = career.sleep()
-			msgs.push_front("푹 잤다. %d일차 (%s) 아침." % [career.day, career.weekday_name()])
-			_toast("\n".join(msgs))
+			msgs.push_front("푹 잤다. 시즌 %d · %d일차 (%s) 아침." % [career.season_no, career.sd() + 1, career.weekday_name()])
+			if career.pending_offers.is_empty():
+				_toast("\n".join(msgs))
+			else:
+				_offers_dialog("\n".join(msgs), true)
 		"training":
-			if career.is_matchday():
+			if not career.employed():
+				_toast("소속 구단이 없다. 집에서 제의를 기다리자.")
+			elif career.is_matchday():
 				_toast("오늘은 경기 날이다. 경기장으로 가자!")
 			elif career.train():
 				_toast("훈련 지휘 완료. 이번 주 컨디션 +%d" % career.form)
@@ -140,30 +146,56 @@ func _interact(id: String) -> void:
 
 
 func _stadium() -> void:
-	if career.season_over():
-		_show_dialog("시즌 종료", "최종 %d위\n\n%s" % [career.our_position(), career.standings_text()], [["닫기", _close_dialog]])
+	if not career.employed():
+		_toast("소속 구단이 없다.")
 		return
-	var fx: Dictionary = career.next_fixture()
-	var opp: Dictionary = career.CLUBS[fx.opp]
-	var where := "홈" if fx.home else "원정"
+	var fx: Dictionary = career.next_match()
+	var table := "%s (목표 %s)\n%s" % [career.season.comps[career.league_key()].name, career.target_text(), career.standings_text()]
+	if fx.is_empty():
+		_show_dialog("이번 시즌 경기 끝", "리그 %d위\n\n%s" % [career.our_position(), table], [["닫기", _close_dialog]])
+		return
+	var opp: String = career.club_name(fx.opp)
+	var where := "중립" if fx.neutral else ("홈" if fx.home else "원정")
 	if not career.is_matchday():
-		var when := "오늘 경기는 끝났다." if career.played_today else "%d일 뒤 토요일" % career.days_to_match()
-		_show_dialog("다음 경기: vs %s (%s)" % [opp.name, where], "%s\n\n%s" % [when, career.standings_text()], [["닫기", _close_dialog]])
+		var when := "%d일 뒤 (%s)" % [fx.days, career.WEEKDAYS[(career.weekday() + fx.days) % 7]]
+		if career.played_today:
+			when = "오늘 경기는 끝났다. 다음: " + when
+		_show_dialog("다음 경기: vs %s (%s)" % [opp, where], "%s · %s\n\n%s" % [fx.label, when, table], [["닫기", _close_dialog]])
 		return
-	var body := "%d라운드 · %s\n우리 전력 %d (훈련 +%d)  vs  상대 %d\n\n전술을 고르세요." % [
-		career.round_idx + 1, where, career.our_strength(fx.home), career.form, opp.strength]
+	var body := "%s · %s\n우리 전력 %d (훈련 +%d)  vs  상대 %d\n\n전술을 고르세요." % [
+		fx.label, where, career.our_strength(fx.home, fx.neutral), career.form, career.strength(fx.opp)]
 	var options := []
 	for key in career.TACTICS:
 		options.append([career.TACTICS[key].name, _play.bind(key)])
-	_show_dialog("경기 날! vs %s" % opp.name, body, options)
+	_show_dialog("경기 날! vs %s" % opp, body, options)
 
 
 func _play(tactic: String) -> void:
+	var bonus_amount: int = career.win_bonus
 	var r: Dictionary = career.play_match(tactic)
-	var bonus := "\n승리 수당 %s 입금!" % career.won(career.win_bonus) if r.outcome == "win" else ""
-	var body := "%s\n이사회 신뢰 %+d%s\n\n다른 경기\n%s\n\n기자들이 기자회견장에서 기다리고 있다." % [
-		r.summary, r.board_delta, bonus, "\n".join(r.others)]
+	var bonus := "\n승리 수당 %s 입금!" % career.won(bonus_amount) if r.outcome == "win" else ""
+	var ko: String = "\n" + r.ko if r.ko else ""
+	var after: String = "\n".join(r.sacked) if r.sacked else "기자들이 기자회견장에서 기다리고 있다."
+	var body := "%s\n%s%s\n이사회 신뢰 %+d%s\n\n다른 경기\n%s\n\n%s" % [
+		r.label, r.summary, ko, r.board_delta, bonus, "\n".join(r.others), after]
 	_show_dialog("경기 결과", body, [["확인", _close_dialog]])
+	_refresh_hud()
+
+
+## 구단 제의 고르기. can_decline=false면 반드시 하나 골라야 함(게임 시작).
+func _offers_dialog(head: String, can_decline: bool) -> void:
+	var options := []
+	for i in career.pending_offers.size():
+		options.append([career.offer_text(career.pending_offers[i]), _take_offer.bind(i)])
+	if can_decline:
+		var stay := "거절하고 남는다" if career.employed() else "더 기다린다"
+		options.append([stay, func(): career.decline_offers(); _close_dialog()])
+	_show_dialog("구단 제의", head + "\n\n어느 구단으로 갈까?", options)
+
+
+func _take_offer(i: int) -> void:
+	_close_dialog()
+	_toast(career.take_offer(i))
 	_refresh_hud()
 
 
@@ -395,11 +427,12 @@ func _build_hud() -> void:
 	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	prompt = _panel_label(_column(root, BoxContainer.ALIGNMENT_END, -48))
 	prompt.visible = false
-	toast = _panel_label(_column(root, BoxContainer.ALIGNMENT_BEGIN, 130))
+	toast = _panel_label(_column(root, BoxContainer.ALIGNMENT_BEGIN, 165))  # HUD 3줄 아래
 	toast.modulate.a = 0.0
 
 	dialog = CenterContainer.new()
 	dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dialog.offset_top = 150  # HUD(3줄) 밑에서 가운데 정렬
 	dialog.visible = false
 	root.add_child(dialog)
 	var panel := PanelContainer.new()
@@ -497,16 +530,20 @@ func _panel_label(parent: Control) -> Label:
 
 
 func _refresh_hud() -> void:
-	var next := "시즌 종료 · 최종 %d위" % career.our_position()
-	if not career.season_over():
-		var fx: Dictionary = career.next_fixture()
-		var d: int = career.days_to_match()
-		var when := "오늘!" if career.is_matchday() else ("%d일 뒤" % d if d > 0 else "다음 주")
-		var rank := "리그 %d위" % career.our_position() if career.round_idx > 0 else "개막 전"
-		next = "다음 경기 %s vs %s (%s)  ·  %s" % [
-			when, career.CLUBS[fx.opp].name, "홈" if fx.home else "원정", rank]
-	hud.text = "%d일차 (%s)   ·   잔고 %s   ·   이사회 %d   ·   언론 %d\n%s" % [
-		career.day, career.weekday_name(), career.won(career.money), career.board, career.media, next]
+	var next := "무직 · 집에서 자며 제의를 기다리는 중"
+	if career.employed():
+		var fx: Dictionary = career.next_match()
+		var rank := "리그 %d위" % career.our_position() if career.season.comps[career.league_key()].table[career.club].p > 0 else "개막 전"
+		next = "%s  ·  %s  ·  목표 %s" % [career.club_name(), rank, career.target_text()]
+		if fx.is_empty():
+			next += "\n이번 시즌 경기 끝"
+		else:
+			var when := "오늘!" if fx.days == 0 else "%d일 뒤" % fx.days
+			next += "\n다음 경기 %s vs %s (%s) · %s" % [
+				when, career.club_name(fx.opp), "중립" if fx.neutral else ("홈" if fx.home else "원정"), fx.label]
+	hud.text = "시즌 %d · %d일차 (%s)   ·   잔고 %s   ·   이사회 %d · 언론 %d · 명성 %d\n%s" % [
+		career.season_no, career.sd() + 1, career.weekday_name(), career.won(career.money),
+		career.board, career.media, career.fame, next]
 
 
 func _toast(text: String) -> void:
