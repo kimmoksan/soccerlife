@@ -1,17 +1,24 @@
 extends RefCounted
-## 한 시즌의 모든 대회와 달력: 리그 16개(8개국 × 1·2부), 국내 컵 8개, 대륙대회 2개.
+## 한 시즌(1년 = 여름 휴식기 6주 + 경기 22주)의 모든 대회와 달력: 리그 16개, 국내 컵 8개, 대륙대회 2개.
 ## 감독과 무관하게 세계가 돈다. 내 경기만 career.gd가 상세 계산해서 override로 넣는다.
 
 const Comp := preload("res://scripts/competition.gd")
 const WorldDB := preload("res://scripts/world_db.gd")
 
-const SEASON_WEEKS := 22
+const OFF_WEEKS := 6                      # 여름 휴식기: 이적시장·휴가·프리시즌, 경기 없음
+const SEASON_WEEKS := 22                  # 경기 주
+const YEAR_WEEKS := OFF_WEEKS + SEASON_WEEKS
+const WINTER_WINDOW := [11, 12]           # 겨울 이적시장 (경기 주 기준)
 const SAT := 5
 const WED := 2
-# shortcut: 주중 일정은 임시안(사용자 결정 필요). 대륙대회와 컵이 같은 주에 안 겹치게만 배치, 피로 없음.
+# 주(경기 주 기준). 강팀일수록 주중 경기가 많아 일정이 빡빡해진다(피로는 선수 단위 도입 후).
+# shortcut: 정확한 주 배치는 임시안(사용자 결정 필요). 대륙대회와 컵이 같은 주에 안 겹치게만 배치.
 const CONT_WEEKS := [2, 4, 6, 8, 10, 12, 14, 15, 17, 18, 20]  # 리그 페이즈 6 · 8강 2 · 4강 2 · 결승
 const CUP_WEEKS := [3, 7, 11, 16, 21]                          # 1라운드 · 16강 · 8강 · 4강 · 결승
-const CONT := {"CL": "챔피언스 컵", "EL": "챌린지 컵"}           # 가상 대회명
+const CONT := {"CL": "챔피언스 컵", "EL": "챌린지 컵"}           # 가상 대회명 (제안)
+const PERMS4 := [[0,1,2,3],[0,1,3,2],[0,2,1,3],[0,2,3,1],[0,3,1,2],[0,3,2,1],[1,0,2,3],[1,0,3,2],
+	[1,2,0,3],[1,2,3,0],[1,3,0,2],[1,3,2,0],[2,0,1,3],[2,0,3,1],[2,1,0,3],[2,1,3,0],[2,3,0,1],[2,3,1,0],
+	[3,0,1,2],[3,0,2,1],[3,1,0,2],[3,1,2,0],[3,2,0,1],[3,2,1,0]]
 const LP_ROUNDS := 6
 const CUP_ROUND_NAMES := ["1라운드", "16강", "8강", "4강", "결승"]
 const CONT_KO_NAMES := ["8강 1차전", "8강 2차전", "4강 1차전", "4강 2차전", "결승"]
@@ -33,7 +40,7 @@ func _init(w: Dictionary, r: RandomNumberGenerator, orders: Dictionary, cl: Arra
 		for div in [1, 2]:
 			var teams: Array = orders[c][div].duplicate()
 			WorldDB._shuffle(teams, rng)
-			var league_name: String = world.countries[c].league + ("" if div == 1 else " 2부")
+			var league_name: String = world.countries[c].league if div == 1 else world.countries[c].league2
 			_add(league_key(c, div), league_name, "league", teams, Comp.round_robin(teams, true), weeks, SAT)
 		# 국내 컵 (명세서 제안안): 1부 하위 4팀 + 2부 12팀이 1라운드, 이긴 8팀이 1부 상위 8팀과 16강
 		var d1: Array = orders[c][1]
@@ -43,7 +50,7 @@ func _init(w: Dictionary, r: RandomNumberGenerator, orders: Dictionary, cl: Arra
 	for key in ["CL", "EL"]:
 		var teams: Array = (cl if key == "CL" else el).duplicate()
 		WorldDB._shuffle(teams, rng)
-		_add(key, CONT[key], "cont", teams, Comp.round_robin(teams).slice(0, LP_ROUNDS), CONT_WEEKS, WED)
+		_add(key, CONT[key], "cont", teams, _league_phase(teams), CONT_WEEKS, WED)
 
 
 func _add(key: String, cname: String, kind: String, teams: Array, rounds: Array, weeks: Array, wd: int) -> Dictionary:
@@ -57,11 +64,51 @@ func _add(key: String, cname: String, kind: String, teams: Array, rounds: Array,
 	c.results.resize(weeks.size())
 	comps[key] = c
 	for ri in weeks.size():
-		var sd: int = (weeks[ri] - 1) * 7 + wd
+		var sd: int = (OFF_WEEKS + weeks[ri] - 1) * 7 + wd
 		if not day_index.has(sd):
 			day_index[sd] = []
 		day_index[sd].append([key, ri])
 	return c
+
+
+## 대륙대회 리그 페이즈: 전력 순 1~4포트(4팀씩). 각 팀은 다른 세 포트에서 2팀씩(홈 1·원정 1) = 6경기.
+## 리그 페이즈에서만 같은 나라끼리 안 붙는다(토너먼트부터는 붙음).
+## 라운드: 포트 짝 {12,34} {13,24} {14,23}을 두 번씩 → 라운드마다 16팀 전부 한 경기.
+## shortcut: 포트 기준은 전력. 구단 계수(최근 대륙대회 성적)가 생기면 교체.
+func _league_phase(teams: Array) -> Array:
+	var seeded := teams.duplicate()
+	seeded.sort_custom(func(a, b): return strength(a) > strength(b))
+	var pots := [seeded.slice(0, 4), seeded.slice(4, 8), seeded.slice(8, 12), seeded.slice(12, 16)]
+	var rounds := []
+	for part in [[[0, 1], [2, 3]], [[0, 2], [1, 3]], [[0, 3], [1, 2]]]:
+		var r1 := []
+		var r2 := []
+		for pp in part:
+			var x: Array = pots[pp[0]]
+			var y: Array = pots[pp[1]]
+			var m := _two_matchings(x, y)
+			for i in 4:
+				r1.append([x[i], y[m[0][i]]])  # 앞 포트 홈
+				r2.append([y[m[1][i]], x[i]])  # 뒤 포트 홈
+		rounds.append(r1)
+		rounds.append(r2)
+	WorldDB._shuffle(rounds, rng)
+	return rounds
+
+
+## x[i]의 상대 인덱스 두 벌(p, q): 겹치지 않고 같은 나라도 피함. 불가능하면 나라 조건을 푼다.
+func _two_matchings(x: Array, y: Array) -> Array:
+	for strict in [true, false]:
+		var ok := []
+		for p in PERMS4:
+			if not strict or range(4).all(func(i): return world.clubs[x[i]].country != world.clubs[y[p[i]]].country):
+				ok.append(p)
+		WorldDB._shuffle(ok, rng)
+		for p in ok:
+			for q in ok:
+				if range(4).all(func(i): return p[i] != q[i]):
+					return [p, q]
+	return [PERMS4[0], PERMS4[9]]  # 도달 안 함 (0123 vs 1230은 항상 서로 다름)
 
 
 static func league_key(country: int, div: int) -> String:
@@ -181,7 +228,7 @@ func fixture_for(sd: int, club: int) -> Dictionary:
 
 ## from_sd부터 시즌 끝까지 club의 다음 경기(이미 추첨된 것만).
 func next_fixture(from_sd: int, club: int) -> Dictionary:
-	for sd in range(from_sd, SEASON_WEEKS * 7):
+	for sd in range(from_sd, YEAR_WEEKS * 7):
 		var f := fixture_for(sd, club)
 		if not f.is_empty():
 			return f
