@@ -9,8 +9,11 @@ const SeasonScript := preload("res://scripts/season.gd")
 const Comp := preload("res://scripts/competition.gd")
 
 const WEEKDAYS := ["월", "화", "수", "목", "금", "토", "일"]
-const SEASON_DAYS := SeasonScript.SEASON_WEEKS * 7
-const SACK_AT := 10          # 이사회 신뢰가 이 아래로 떨어지면 경질
+const SEASON_DAYS := SeasonScript.YEAR_WEEKS * 7   # 1년 = 휴식기 6주 + 경기 22주
+const START_BOARD := 60
+const SACK_GRACE := 6        # 부임 후 이 경기 수까지는 경질 없음
+const CRISIS_LOSSES := 5     # 위기 트리거: 연패 수
+const CRISIS_GAP := 4        # 위기 트리거: 목표보다 이만큼 이상 아래
 const START_FAME := 10
 const TACTICS := {
 	"attack": {"name": "공격 앞으로", "for": 1.3, "against": 1.25},
@@ -44,6 +47,8 @@ var media := 50                # 언론 관계 0~100
 var last_result := {}
 var pending_offers: Array = [] # [{club, salary, target}] — UI가 보여주고 take_offer/decline_offers
 var history: Array = []        # 시즌·경질 기록 (나중에 평판·기사에 쓸 것)
+var matches_in_job := 0
+var loss_streak := 0
 
 
 func _init(seed_value := 0) -> void:
@@ -57,6 +62,7 @@ func _init(seed_value := 0) -> void:
 	for c in world.countries.size():
 		orders[c] = {1: _by_strength(c, 1), 2: _by_strength(c, 2)}
 	_new_season(orders)
+	day = 1 + (SeasonScript.OFF_WEEKS - 2) * 7  # shortcut: 첫 시즌은 개막 2주 전부터 시작 (휴식기 전부 보내면 지루함)
 	pending_offers = start_offers()
 
 
@@ -76,6 +82,17 @@ func sd() -> int:
 
 func employed() -> bool:
 	return club >= 0
+
+
+## 이적시장: 여름 휴식기 전체 + 겨울 창. (선수 단위 도입 후 실제 이적이 붙는다)
+func transfer_window() -> bool:
+	var week := sd() / 7 + 1
+	var off: int = SeasonScript.OFF_WEEKS
+	return week <= off or (week - off) in SeasonScript.WINTER_WINDOW
+
+
+func off_season() -> bool:
+	return sd() < SeasonScript.OFF_WEEKS * 7
 
 
 func weekly_pay() -> int:
@@ -167,6 +184,8 @@ func play_match(tactic: String) -> Dictionary:
 
 	var outcome := "draw"
 	var actual := 0.5
+	matches_in_job += 1
+	loss_streak = loss_streak + 1 if gf < ga else 0
 	if gf > ga:
 		outcome = "win"
 		actual = 1.0
@@ -284,17 +303,20 @@ func _offer(id: int) -> Dictionary:
 	return {"club": id, "salary": salary_for(id), "target": board_target(id)}
 
 
-## 게임 시작 제의 3개: 국내 1개 + 다른 나라 2개, 명성이 낮아도 받아주는 구단.
+## 게임 시작 제의 3개: 명성이 낮아도 받아주는 구단, 서로 다른 나라에서 (1부 하나는 꼭).
 func start_offers() -> Array:
-	var home := []
-	var abroad := []
+	var pool := []
 	for c in world.clubs:
 		if required_fame(c.id) <= START_FAME + 12:
-			(home if c.country == 0 else abroad).append(c.id)
-	WorldDB._shuffle(home, rng)
-	WorldDB._shuffle(abroad, rng)
-	home.sort_custom(func(a, b): return world.clubs[a].div < world.clubs[b].div)  # 국내는 1부 우선
-	return [_offer(home[0]), _offer(abroad[0]), _offer(abroad[1])]
+			pool.append(c.id)
+	WorldDB._shuffle(pool, rng)
+	pool.sort_custom(func(a, b): return world.clubs[a].div < world.clubs[b].div)
+	var picked := [pool[0]]
+	WorldDB._shuffle(pool, rng)
+	for id in pool:
+		if picked.size() < 3 and picked.all(func(p): return world.clubs[p].country != world.clubs[id].country):
+			picked.append(id)
+	return picked.map(func(id): return _offer(id))
 
 
 ## 시즌 말(up=true: 지금보다 비슷하거나 강한 구단) 또는 실직 중 제의.
@@ -323,7 +345,9 @@ func take_offer(i: int) -> String:
 	var signing := salary_year / 15
 	money += signing
 	target = board_target(club)
-	board = 50
+	board = START_BOARD
+	matches_in_job = 0
+	loss_streak = 0
 	form = 0
 	press_pending = false
 	pending_offers = []
@@ -335,10 +359,21 @@ func decline_offers() -> void:
 	pending_offers = []
 
 
+## 경질선 = 구단 인내심 (등급별 기본값 ±5 성향: 명문 35 · 강팀 25 · 중위 15 · 약팀 10).
+func sack_line(id := -2) -> int:
+	id = club if id == -2 else id
+	return world.clubs[id].patience
+
+
+## 부임 후 SACK_GRACE경기 유예. 그 뒤엔 신뢰 < 경질선, 또는 위기(연패 + 목표보다 한참 아래)면 경질.
 func _check_sack() -> Array:
-	if not employed() or board > SACK_AT:
+	if not employed() or matches_in_job < SACK_GRACE:
 		return []
-	var msg := "이사회가 %s 감독 경질을 통보했다. (명성 -8)" % club_name()
+	var crisis := loss_streak >= CRISIS_LOSSES and our_position() >= target + CRISIS_GAP
+	if board >= sack_line() and not crisis:
+		return []
+	var why := "%d연패에 리그 %d위" % [loss_streak, our_position()] if crisis else "신뢰 바닥"
+	var msg := "이사회가 %s 감독 경질을 통보했다 (%s). (명성 -8)" % [club_name(), why]
 	history.append({"season": season_no, "club": club, "sacked": true, "day": day})
 	club = -1
 	salary_year = 0
@@ -410,6 +445,7 @@ func _end_season() -> Array:
 	season_no += 1
 	season_start = day
 	_new_season(orders, cl, el)
+	msgs.append("여름 휴식기 %d주 시작 — 이적시장이 열렸다." % SeasonScript.OFF_WEEKS)
 	if employed():
 		target = board_target(club)
 		msgs.append("시즌 %d 이사회 목표: 리그 %s" % [season_no, target_text()])

@@ -541,8 +541,9 @@ func _refresh_hud() -> void:
 			var when := "오늘!" if fx.days == 0 else "%d일 뒤" % fx.days
 			next += "\n다음 경기 %s vs %s (%s) · %s" % [
 				when, career.club_name(fx.opp), "중립" if fx.neutral else ("홈" if fx.home else "원정"), fx.label]
-	hud.text = "시즌 %d · %d일차 (%s)   ·   잔고 %s   ·   이사회 %d · 언론 %d · 명성 %d\n%s" % [
-		career.season_no, career.sd() + 1, career.weekday_name(), career.won(career.money),
+	hud.text = "시즌 %d · %d일차 (%s)%s   ·   잔고 %s   ·   이사회 %d · 언론 %d · 명성 %d\n%s" % [
+		career.season_no, career.sd() + 1, career.weekday_name(),
+		(" · 휴식기" if career.off_season() else "") + (" · 이적시장" if career.transfer_window() else ""), career.won(career.money),
 		career.board, career.media, career.fame, next]
 
 
