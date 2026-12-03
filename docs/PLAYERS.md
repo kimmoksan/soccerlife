@@ -1,6 +1,6 @@
 # soccerlife 선수 시스템 설계 v1.0
 
-> 2026-12-03 선수 시스템 담당 작성. v0.1 제안을 사용자가 검토해서 **v1.0으로 확정**했다(총괄 세션 경유). v1.1: 남은 질문 4개 확정(실제 국적·1군 25명·면담 하루 3명·수수료는 사는 구단). ✅ = 사용자가 확정한 것. ✅가 없는 수치·공식은 구현 시작값이라 플레이해 보고 조정한다.
+> 2026-12-03 선수 시스템 담당 작성. v0.1 제안을 사용자가 검토해서 **v1.0으로 확정**했다(총괄 세션 경유). v1.2 (2026-12-04): 역할 69개 가중치 전체 확정(§4.3). v1.1: 남은 질문 4개 확정(실제 국적·1군 25명·면담 하루 3명·수수료는 사는 구단). ✅ = 사용자가 확정한 것. ✅가 없는 수치·공식은 구현 시작값이라 플레이해 보고 조정한다.
 > SPEC 연결: `SPEC.md` 4.7(선수·피로·이적), 4.6(경기·전술), 4.3(감독 능력치·성격). 전술 용어(국면·역할·트리거·영향 맵·선수 두뇌)는 `docs/TACTICS.md`를 따른다. **능력치 목록과 RoleDef `weights` 형식은 이 문서가 기준**이다(TACTICS §3.7은 이 문서에 맞춘다).
 > 원칙: 상업 게임은 "세부 능력치 + 숨은 잠재력 + 역할 적합도" 같은 **개념만** 참고. 능력치 이름·묶음·수치·문구는 실제 축구·스포츠 과학 용어로 새로 짓는다.
 
@@ -226,21 +226,79 @@ RoleDef "inverted_fullback"
 - **종합(OVR)** = 주 포지션에서 가장 높은 역할 적합도. 목록·검색·AI 판단용 한 숫자.
 - 캐시: 주 1회 성장 처리 때 선수별 **상위 역할 3개 + OVR**만 저장. 내 팀은 화면 열 때 전부 계산(25명 × 45역할, 순간).
 
-### 4.3 역할 가중치 예시 (데이터 시작값 — 역할 전체 표는 구현 때 전술 담당과 같이 채움)
-| 역할 | 핵심(3) | 중요(2) | 보조(1) |
-|---|---|---|---|
-| 스위퍼키퍼 | gk_positioning, sweeping, one_on_one | reflexes, distribution, decisions, acceleration | composure, short_pass |
-| 볼 플레잉 CB | short_pass, def_positioning, composure | long_pass, vision, interception, standing_tackle | heading, strength, through_pass |
-| 스토퍼 | standing_tackle, aggression, marking | heading, strength, acceleration, anticipation | bravery, jumping |
-| 인버티드 풀백 | short_pass, decisions, def_positioning | vision, first_touch, composure, teamwork | acceleration, standing_tackle, interception |
-| 레지스타 | vision, long_pass, decisions | short_pass, through_pass, first_touch, composure | creativity, free_kick |
-| 볼 위닝 미드 | interception, standing_tackle, work_rate | aggression, anticipation, stamina, press_technique | strength, bravery |
-| 메짤라 | off_ball, dribbling, short_pass | work_rate, finishing, acceleration, teamwork | vision, long_shot |
-| 10번 | through_pass, vision, first_touch | creativity, decisions, technique, shielding | long_shot, agility |
-| 인버티드 윙어 | dribbling, acceleration, long_shot | finishing, first_touch, agility, technique | off_ball, creativity |
-| 압박형 공격수 | work_rate, press_technique, acceleration | anticipation, finishing, stamina, aggression | off_ball, determination |
-| 타깃맨 | heading, strength, shielding | jumping, physique, first_touch, finishing | teamwork, bravery |
-| 폴스9 | first_touch, vision, short_pass | decisions, dribbling, off_ball, creativity | finishing, teamwork |
+### 4.3 역할 가중치 전체 ✅ (69개 = 45 + ★ v1.2 추가 24개, TACTICS §3.3 역할 목록 순서)
+| 슬롯 | 역할 | 핵심(3) | 중요(2) | 보조(1) |
+|---|---|---|---|---|
+| GK | 전통 골키퍼 | reflexes, handling, gk_positioning | aerial_command, long_kick, concentration, jumping | penalty_saving, one_on_one, physique |
+| GK | 스위퍼키퍼 | gk_positioning, sweeping, one_on_one | reflexes, distribution, decisions, acceleration | composure, short_pass |
+| GK | 빌드업 골키퍼 | distribution, composure, reflexes | short_pass, first_touch, decisions, gk_positioning | vision, long_kick, weak_foot |
+| CB | 스토퍼 | standing_tackle, aggression, marking | heading, strength, acceleration, anticipation | bravery, jumping |
+| CB | 커버 CB | def_positioning, anticipation, concentration | top_speed, interception, marking, decisions | heading, acceleration, composure |
+| CB | 볼 플레잉 CB | short_pass, def_positioning, composure | long_pass, vision, interception, standing_tackle | heading, strength, through_pass, first_touch |
+| CB | 운반형 CB | dribbling, def_positioning, composure | short_pass, acceleration, first_touch, decisions | balance, strength, through_pass |
+| CB | 사이드 CB (3백) | def_positioning, standing_tackle, short_pass | dribbling, acceleration, stamina, marking | crossing, work_rate, first_touch |
+| CB | 리베로 | def_positioning, vision, composure | anticipation, short_pass, long_pass, decisions | dribbling, first_touch, leading |
+| CB | 미드필드 CB ★ | short_pass, composure, def_positioning | first_touch, decisions, interception, vision | standing_tackle, teamwork, agility |
+| CB | 라인 리더 CB ★ | def_positioning, leading, anticipation | concentration, interception, decisions, acceleration | heading, composure, standing_tackle |
+| CB | 박스 수비 CB ★ | heading, blocking, concentration | strength, jumping, marking, bravery, def_positioning | physique, aggression, sliding_tackle |
+| CB | 대인 수비 CB ★ | marking, standing_tackle, acceleration | strength, aggression, agility, top_speed, concentration | anticipation, heading |
+| FB | 수비형 풀백 | marking, standing_tackle, def_positioning | concentration, acceleration, interception, discipline | heading, strength |
+| FB | 공격형 풀백 | crossing, stamina, acceleration | work_rate, top_speed, dribbling, off_ball, standing_tackle | def_positioning, teamwork |
+| FB | 인버티드 풀백 | short_pass, decisions, def_positioning | vision, first_touch, composure, teamwork | acceleration, standing_tackle, interception |
+| FB | 스리백 풀백 | def_positioning, standing_tackle, marking | strength, heading, concentration, short_pass | composure, interception |
+| FB | 언더랩 풀백 | off_ball, acceleration, stamina | short_pass, dribbling, decisions, work_rate | crossing, first_touch, teamwork |
+| FB | 플레이메이킹 풀백 ★ | crossing, long_pass, vision | through_pass, stamina, first_touch, technique | free_kick, def_positioning, decisions |
+| FB | 자유형 풀백 ★ | short_pass, teamwork, stamina | first_touch, creativity, off_ball, decisions | dribbling, def_positioning, work_rate |
+| WB | 윙백 | stamina, crossing, work_rate | acceleration, top_speed, dribbling, standing_tackle, def_positioning | off_ball, teamwork |
+| WB | 인버티드 윙백 | short_pass, stamina, decisions | first_touch, work_rate, vision, def_positioning | acceleration, teamwork, interception |
+| WB | 수비형 윙백 | def_positioning, marking, stamina | standing_tackle, acceleration, concentration, work_rate | crossing, heading |
+| WB | 공격형 윙백 ★ | crossing, acceleration, dribbling | stamina, top_speed, off_ball, work_rate | finishing, standing_tackle, first_touch |
+| WB | 플레이메이킹 윙백 ★ | crossing, long_pass, vision | stamina, through_pass, first_touch, short_pass | technique, def_positioning, work_rate |
+| DM | 앵커 | def_positioning, interception, concentration | short_pass, anticipation, discipline, composure | strength, standing_tackle, decisions |
+| DM | 레지스타 | vision, long_pass, decisions | short_pass, through_pass, first_touch, composure | creativity, free_kick |
+| DM | 내려앉는 6번 | short_pass, composure, def_positioning | long_pass, first_touch, decisions, interception | teamwork, vision |
+| DM | 볼 위닝 미드 | interception, standing_tackle, work_rate | aggression, anticipation, stamina, press_technique | strength, bravery |
+| DM | 하프백 | def_positioning, marking, anticipation | heading, standing_tackle, concentration, discipline | strength, blocking, short_pass |
+| DM | 피보테 ★ | short_pass, decisions, composure | first_touch, agility, vision, def_positioning | anticipation, teamwork, interception |
+| DM | 역압박 6번 ★ | interception, anticipation, def_positioning | press_technique, acceleration, standing_tackle, composure | short_pass, concentration, strength |
+| DM | 대인 추적 미드 ★ | marking, work_rate, stamina | standing_tackle, acceleration, aggression, concentration | interception, agility |
+| DM | 미끼 6번 ★ | composure, first_touch, shielding | short_pass, agility, decisions, balance | vision, teamwork |
+| CM | 박스투박스 | stamina, work_rate, off_ball | short_pass, standing_tackle, finishing, determination | long_shot, interception, recovery |
+| CM | 메짤라 | off_ball, dribbling, short_pass | work_rate, finishing, acceleration, teamwork | vision, long_shot |
+| CM | 깊은 8번 | short_pass, decisions, composure | long_pass, def_positioning, first_touch, teamwork | interception, vision |
+| CM | 지원 8번 | short_pass, first_touch, teamwork | off_ball, agility, decisions, work_rate | composure, vision |
+| CM | 침투형 8번 | off_ball, finishing, anticipation | stamina, acceleration, work_rate, first_touch | long_shot, composure |
+| CM | 로밍 플레이메이커 | vision, short_pass, off_ball | creativity, stamina, first_touch, decisions, dribbling | work_rate, through_pass |
+| CM | 프리 8 ★ | through_pass, first_touch, off_ball | vision, creativity, finishing, decisions | long_shot, agility, composure |
+| CM | 측면 커버 8번 ★ | work_rate, stamina, def_positioning | teamwork, short_pass, standing_tackle, discipline | interception, concentration |
+| CM | 수직 런너 8번 ★ | off_ball, acceleration, work_rate | stamina, dribbling, finishing, decisions | through_pass, top_speed |
+| CM | 세컨드볼 미드 ★ | anticipation, aggression, work_rate | strength, standing_tackle, bravery, stamina | balance, short_pass, long_shot |
+| AM | 10번 | through_pass, vision, first_touch | creativity, decisions, technique, shielding | long_shot, agility |
+| AM | 트레콰르티스타 | creativity, technique, through_pass | dribbling, vision, first_touch, off_ball | long_shot, agility, composure |
+| AM | 섀도 스트라이커 | off_ball, finishing, anticipation | acceleration, first_touch, composure, dribbling | long_shot, work_rate |
+| AM | 압박형 10번 | press_technique, work_rate, stamina | through_pass, anticipation, aggression, first_touch | short_pass, teamwork, decisions |
+| AM | 전환 플레이메이커 ★ | through_pass, vision, decisions | first_touch, long_pass, composure, dribbling | technique, work_rate, agility |
+| AM | 하프스페이스 10번 ★ | press_technique, through_pass, first_touch | work_rate, agility, off_ball, finishing | stamina, decisions, short_pass |
+| W | 전통 윙어 | crossing, dribbling, top_speed | acceleration, agility, stamina, off_ball | first_touch, technique |
+| W | 인버티드 윙어 | dribbling, acceleration, long_shot | finishing, first_touch, agility, technique | off_ball, creativity |
+| W | 인사이드 포워드 | off_ball, finishing, acceleration | dribbling, first_touch, composure, anticipation | top_speed, long_shot |
+| W | 와이드 플레이메이커 | vision, through_pass, first_touch | short_pass, creativity, decisions, dribbling | technique, crossing, agility |
+| W | 와이드 타깃 | heading, strength, jumping | shielding, first_touch, physique, crossing | bravery, balance |
+| W | 수비형 윙어 | work_rate, marking, stamina | standing_tackle, def_positioning, teamwork, discipline | crossing, acceleration |
+| W | 폭 고정 윙어 ★ | dribbling, acceleration, agility | balance, first_touch, top_speed, discipline | crossing, finishing |
+| W | 측면 미드필더 ★ | work_rate, stamina, teamwork | crossing, def_positioning, short_pass, press_technique | standing_tackle, acceleration, discipline |
+| W | 역습 윙어 ★ | acceleration, top_speed, dribbling | stamina, decisions, finishing, work_rate | through_pass, recovery |
+| W | 접근형 윙어 ★ | short_pass, first_touch, teamwork | dribbling, creativity, agility, off_ball | technique, decisions |
+| ST | 타깃맨 | heading, strength, shielding | jumping, physique, first_touch, finishing | teamwork, bravery |
+| ST | 포처 | finishing, off_ball, anticipation | composure, first_touch, acceleration, heading | weak_foot, agility |
+| ST | 폴스9 | first_touch, vision, short_pass | decisions, dribbling, off_ball, creativity | finishing, teamwork |
+| ST | 침투형 공격수 | off_ball, acceleration, finishing | top_speed, anticipation, composure, first_touch | dribbling, agility |
+| ST | 압박형 공격수 | work_rate, press_technique, acceleration | anticipation, finishing, stamina, aggression | off_ball, determination |
+| ST | 완성형 공격수 | finishing, off_ball, first_touch, composure | dribbling, heading, short_pass, strength, acceleration | long_shot, technique, decisions |
+| ST | 연계형 공격수 | first_touch, shielding, short_pass | strength, teamwork, decisions, vision | finishing, balance |
+| ST | 압박형 폴스9 ★ | press_technique, first_touch, work_rate | vision, short_pass, off_ball, teamwork | anticipation, finishing, stamina |
+| ST | 세컨드 스트라이커 ★ | off_ball, work_rate, first_touch | finishing, press_technique, short_pass, teamwork | stamina, long_shot, anticipation |
+- 세트피스(코너·PK)·슬라이딩 태클은 역할이 아니라 키커 지정·판정에서 쓰이므로 weights에 넣지 않았다.
 
 ### 4.4 팀 전력 = 선수에서 계산 (지금 `world_db.strength` 대체)
 ```
