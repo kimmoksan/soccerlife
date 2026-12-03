@@ -23,7 +23,7 @@
 ## 코드 현황
 - `scripts/main.gd`: 진입점, HUD·대화창, 장소 상호작용
 - `scripts/city.gd`: 도시 생성 (도로 격자·구역별 건물·소품·행인 14명, MultiMesh)
-- `scripts/career.gd` · `season.gd` · `competition.gd` · `world_db.gd`: 유럽풍 가상 8개국 × 1·2부 12팀(192팀), 승강, 오로라 컵/메리디안 컵, 국내 컵, 명성·경질·제의, 여름 휴식기·이적 창
+- `scripts/career.gd` · `season.gd` · `competition.gd` · `world_db.gd`: 실제 8개국(잉글랜드·스페인·독일·이탈리아·프랑스·포르투갈·네덜란드·터키) 실제 도시 × 1·2부 12팀(192팀, 가상 구단명), 승강, 오로라 컵/메리디안 컵, 국내 컵, 명성·경질·제의, 여름 휴식기·이적 창
 - `scripts/player.gd`: 3인칭 이동 / `shaders/`: 툰·외곽선·잉크
 - 3D는 전부 임시 도형. 모델은 Tripo GLB로 교체 예정 (SPEC 5장 규칙)
 
