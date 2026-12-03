@@ -5,33 +5,58 @@ extends RefCounted
 const Comp := preload("res://scripts/competition.gd")
 const WorldDB := preload("res://scripts/world_db.gd")
 
-const OFF_WEEKS := 6                      # 여름 휴식기: 이적시장·휴가·프리시즌, 경기 없음
-const SEASON_WEEKS := 22                  # 경기 주
+const OFF_WEEKS := 6  # 여름 휴식기: 이적시장·휴가·프리시즌, 경기 없음
+const SEASON_WEEKS := 22  # 경기 주
 const YEAR_WEEKS := OFF_WEEKS + SEASON_WEEKS
-const WINTER_WINDOW := [11, 12]           # 겨울 이적시장 (경기 주 기준)
+const WINTER_WINDOW := [11, 12]  # 겨울 이적시장 (경기 주 기준)
 const SAT := 5
 const WED := 2
 # 주(경기 주 기준). 강팀일수록 주중 경기가 많아 일정이 빡빡해진다(피로는 선수 단위 도입 후).
 # shortcut: 정확한 주 배치는 임시안(사용자 결정 필요). 대륙대회와 컵이 같은 주에 안 겹치게만 배치.
 const CONT_WEEKS := [2, 4, 6, 8, 10, 12, 14, 15, 17, 18, 20]  # 리그 페이즈 6 · 8강 2 · 4강 2 · 결승
-const CUP_WEEKS := [3, 7, 11, 16, 21]                          # 1라운드 · 16강 · 8강 · 4강 · 결승
-const CONT := {"CL": "오로라 컵", "EL": "메리디안 컵"}          # 상위·하위 대륙대회 (가상)
-const PERMS4 := [[0,1,2,3],[0,1,3,2],[0,2,1,3],[0,2,3,1],[0,3,1,2],[0,3,2,1],[1,0,2,3],[1,0,3,2],
-	[1,2,0,3],[1,2,3,0],[1,3,0,2],[1,3,2,0],[2,0,1,3],[2,0,3,1],[2,1,0,3],[2,1,3,0],[2,3,0,1],[2,3,1,0],
-	[3,0,1,2],[3,0,2,1],[3,1,0,2],[3,1,2,0],[3,2,0,1],[3,2,1,0]]
+const CUP_WEEKS := [3, 7, 11, 16, 21]  # 1라운드 · 16강 · 8강 · 4강 · 결승
+const CONT := {"CL": "오로라 컵", "EL": "메리디안 컵"}  # 상위·하위 대륙대회 (가상)
+const PERMS4 := [
+	[0, 1, 2, 3],
+	[0, 1, 3, 2],
+	[0, 2, 1, 3],
+	[0, 2, 3, 1],
+	[0, 3, 1, 2],
+	[0, 3, 2, 1],
+	[1, 0, 2, 3],
+	[1, 0, 3, 2],
+	[1, 2, 0, 3],
+	[1, 2, 3, 0],
+	[1, 3, 0, 2],
+	[1, 3, 2, 0],
+	[2, 0, 1, 3],
+	[2, 0, 3, 1],
+	[2, 1, 0, 3],
+	[2, 1, 3, 0],
+	[2, 3, 0, 1],
+	[2, 3, 1, 0],
+	[3, 0, 1, 2],
+	[3, 0, 2, 1],
+	[3, 1, 0, 2],
+	[3, 1, 2, 0],
+	[3, 2, 0, 1],
+	[3, 2, 1, 0]
+]
 const LP_ROUNDS := 6
 const CUP_ROUND_NAMES := ["1라운드", "16강", "8강", "4강", "결승"]
 const CONT_KO_NAMES := ["8강 1차전", "8강 2차전", "4강 1차전", "4강 2차전", "결승"]
 
 var world: Dictionary
 var rng: RandomNumberGenerator
-var comps := {}       # key -> 대회 Dictionary
-var day_index := {}   # 시즌 내 날짜(0부터) -> [[key, 라운드], ...]
-var simmed := {}      # 이미 계산한 날짜
+var comps := {}  # key -> 대회 Dictionary
+var day_index := {}  # 시즌 내 날짜(0부터) -> [[key, 라운드], ...]
+var simmed := {}  # 이미 계산한 날짜
 
 
 ## orders: 나라 -> {1: [1부 시드 순], 2: [2부 시드 순]}. cl/el: 대륙대회 16팀씩.
-func _init(w: Dictionary, r: RandomNumberGenerator, orders: Dictionary, cl: Array, el: Array) -> void:
+func _init(
+	w: Dictionary, r: RandomNumberGenerator, orders: Dictionary, cl: Array, el: Array
+) -> void:
 	world = w
 	rng = r
 	var weeks := range(1, SEASON_WEEKS + 1)
@@ -40,8 +65,18 @@ func _init(w: Dictionary, r: RandomNumberGenerator, orders: Dictionary, cl: Arra
 		for div in [1, 2]:
 			var teams: Array = orders[c][div].duplicate()
 			WorldDB._shuffle(teams, rng)
-			var league_name: String = world.countries[c].league if div == 1 else world.countries[c].league2
-			_add(league_key(c, div), league_name, "league", teams, Comp.round_robin(teams, true), weeks, SAT)
+			var league_name: String = (
+				world.countries[c].league if div == 1 else world.countries[c].league2
+			)
+			_add(
+				league_key(c, div),
+				league_name,
+				"league",
+				teams,
+				Comp.round_robin(teams, true),
+				weeks,
+				SAT
+			)
 		# 국내 컵 (명세서 제안안): 1부 하위 4팀 + 2부 12팀이 1라운드, 이긴 8팀이 1부 상위 8팀과 16강
 		var d1: Array = orders[c][1]
 		var first: Array = d1.slice(8) + orders[c][2]
@@ -53,13 +88,22 @@ func _init(w: Dictionary, r: RandomNumberGenerator, orders: Dictionary, cl: Arra
 		_add(key, CONT[key], "cont", teams, _league_phase(teams), CONT_WEEKS, WED)
 
 
-func _add(key: String, cname: String, kind: String, teams: Array, rounds: Array, weeks: Array, wd: int) -> Dictionary:
+func _add(
+	key: String, cname: String, kind: String, teams: Array, rounds: Array, weeks: Array, wd: int
+) -> Dictionary:
 	while rounds.size() < weeks.size():
 		rounds.append([])  # 토너먼트 다음 라운드는 앞 라운드가 끝나면 추첨
 	var c := {
-		"key": key, "name": cname, "kind": kind, "teams": teams, "rounds": rounds,
-		"results": [], "weeks": weeks, "table": Comp.new_table(teams) if kind != "cup" else {},
-		"byes": [], "champion": -1,
+		"key": key,
+		"name": cname,
+		"kind": kind,
+		"teams": teams,
+		"rounds": rounds,
+		"results": [],
+		"weeks": weeks,
+		"table": Comp.new_table(teams) if kind != "cup" else {},
+		"byes": [],
+		"champion": -1,
 	}
 	c.results.resize(weeks.size())
 	comps[key] = c
@@ -101,7 +145,12 @@ func _two_matchings(x: Array, y: Array) -> Array:
 	for strict in [true, false]:
 		var ok := []
 		for p in PERMS4:
-			if not strict or range(4).all(func(i): return world.clubs[x[i]].country != world.clubs[y[p[i]]].country):
+			if (
+				not strict
+				or range(4).all(
+					func(i): return world.clubs[x[i]].country != world.clubs[y[p[i]]].country
+				)
+			):
 				ok.append(p)
 		WorldDB._shuffle(ok, rng)
 		for p in ok:
@@ -120,6 +169,7 @@ func strength(id: int) -> int:
 
 
 # ---------- 하루 계산 ----------
+
 
 ## sd날의 모든 경기를 계산. override = {key, ri, idx, score:[홈,원정]} 이면 그 경기는 주어진 점수로.
 func sim_day(sd: int, override := {}) -> void:
@@ -178,7 +228,13 @@ func _single_winners(c: Dictionary, ri: int) -> Array:
 	for i in c.rounds[ri].size():
 		var g: Array = c.rounds[ri][i]
 		var r: Array = c.results[ri][i]
-		r[2] = g[0] if r[0] > r[1] else (g[1] if r[1] > r[0] else Comp.pens(rng, g[0], g[1], strength(g[0]), strength(g[1])))
+		r[2] = (
+			g[0]
+			if r[0] > r[1]
+			else (
+				g[1] if r[1] > r[0] else Comp.pens(rng, g[0], g[1], strength(g[0]), strength(g[1]))
+			)
+		)
 		w.append(r[2])
 	return w
 
@@ -192,7 +248,13 @@ func _aggregate_winners(c: Dictionary, ri: int) -> Array:
 		var r2: Array = c.results[ri][i]
 		var a: int = r1[0] + r2[1]
 		var b: int = r1[1] + r2[0]
-		r2[2] = g1[0] if a > b else (g1[1] if b > a else Comp.pens(rng, g1[0], g1[1], strength(g1[0]), strength(g1[1])))
+		r2[2] = (
+			g1[0]
+			if a > b
+			else (
+				g1[1] if b > a else Comp.pens(rng, g1[0], g1[1], strength(g1[0]), strength(g1[1]))
+			)
+		)
 		w.append(r2[2])
 	return w
 
@@ -212,6 +274,7 @@ static func _reversed(games: Array) -> Array:
 
 # ---------- 조회 ----------
 
+
 ## sd날 club의 경기 {key, ri, idx, opp, home, neutral} 또는 {}.
 func fixture_for(sd: int, club: int) -> Dictionary:
 	for e in day_index.get(sd, []):
@@ -220,9 +283,15 @@ func fixture_for(sd: int, club: int) -> Dictionary:
 		for i in games.size():
 			var g: Array = games[i]
 			if club == g[0] or club == g[1]:
-				return {"key": c.key, "ri": e[1], "idx": i, "sd": sd, "home": club == g[0],
+				return {
+					"key": c.key,
+					"ri": e[1],
+					"idx": i,
+					"sd": sd,
+					"home": club == g[0],
 					"opp": g[1] if club == g[0] else g[0],
-					"neutral": c.kind != "league" and e[1] == c.weeks.size() - 1}
+					"neutral": c.kind != "league" and e[1] == c.weeks.size() - 1
+				}
 	return {}
 
 
@@ -270,8 +339,20 @@ func table_text(key: String, mark: int) -> String:
 	var pos := 1
 	for id in Comp.standings(c.table):
 		var t: Dictionary = c.table[id]
-		lines.append("%s%d. %s   %d점  (%d승 %d무 %d패, 득실 %+d)" % [
-			"▶ " if id == mark else "    ", pos, club_name(id), t.pts, t.w, t.d, t.l, t.gf - t.ga])
+		lines.append(
+			(
+				"%s%d. %s   %d점  (%d승 %d무 %d패, 득실 %+d)"
+				% [
+					"▶ " if id == mark else "    ",
+					pos,
+					club_name(id),
+					t.pts,
+					t.w,
+					t.d,
+					t.l,
+					t.gf - t.ga
+				]
+			)
+		)
 		pos += 1
 	return "\n".join(lines)
-

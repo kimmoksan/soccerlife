@@ -60,8 +60,14 @@ func _init() -> void:
 	for k in per:
 		check(per[k] == 12, "12 per league %s" % k)
 	check(c.season.comps.size() == 16 + 8 + 2, "16 leagues + 8 cups + 2 continental")
-	check(c.season.comps.CL.teams.size() == 16 and c.season.comps.EL.teams.size() == 16, "16 per continental")
-	check(c.season.comps.CL.rounds.slice(0, 6).all(func(r): return r.size() == 8), "LP: 8 games per round")
+	check(
+		c.season.comps.CL.teams.size() == 16 and c.season.comps.EL.teams.size() == 16,
+		"16 per continental"
+	)
+	check(
+		c.season.comps.CL.rounds.slice(0, 6).all(func(r): return r.size() == 8),
+		"LP: 8 games per round"
+	)
 	# 리그 페이즈 포트 추첨: 6경기(홈 3), 다른 포트에서 2팀씩, 같은 나라·재대결 없음
 	for key in ["CL", "EL"]:
 		var lp: Dictionary = c.season.comps[key]
@@ -82,7 +88,10 @@ func _init() -> void:
 					if not opps.has(side[0]):
 						opps[side[0]] = []
 					opps[side[0]].append(side[1])
-				check(c.world.clubs[g[0]].country != c.world.clubs[g[1]].country, "%s LP: no same-country" % key)
+				check(
+					c.world.clubs[g[0]].country != c.world.clubs[g[1]].country,
+					"%s LP: no same-country" % key
+				)
 			check(seen.size() == 16, "%s LP: all 16 each round" % key)
 		for id in opps:
 			var o: Array = opps[id]
@@ -93,7 +102,10 @@ func _init() -> void:
 				per_pot[pot[x]] += 1
 				uniq[x] = true
 			check(uniq.size() == 6, "%s LP: no rematch" % key)
-			check(per_pot[pot[id]] == 0 and per_pot.count(2) == 3, "%s LP: 2 from each other pot" % key)
+			check(
+				per_pot[pot[id]] == 0 and per_pot.count(2) == 3,
+				"%s LP: 2 from each other pot" % key
+			)
 
 	# 달력: 개막 2주 전(휴식기)에 시작, 첫 경기는 휴식기 뒤, 휴식기엔 이적시장 열림
 	check(c.off_season() and c.transfer_window(), "starts in off-season with window open")
@@ -110,7 +122,9 @@ func _init() -> void:
 	check(c.target >= 1 and c.target <= 12, "board target set")
 
 	# 이사회 목표: 명성이 높으면 위로 당기되 현실±1 범위 밖으로는 안 나간다
-	var weakest: int = c.season.comps[c.league_key()].teams.reduce(func(a, b): return a if c.strength(a) < c.strength(b) else b)
+	var weakest: int = c.season.comps[c.league_key()].teams.reduce(
+		func(a, b): return a if c.strength(a) < c.strength(b) else b
+	)
 	var real: int = c.realistic_rank(weakest)
 	c.fame = 0
 	var t_low: int = c.board_target(weakest)
@@ -144,13 +158,27 @@ func _init() -> void:
 		if comp.kind == "cont":
 			for id in comp.table:
 				check(comp.table[id].p == 6, "%s: 6 league-phase games" % key)
-			check(comp.rounds[6].size() == 4 and comp.rounds[8].size() == 2 and comp.rounds[10].size() == 1, "%s KO bracket 8-4-2" % key)
+			check(
+				(
+					comp.rounds[6].size() == 4
+					and comp.rounds[8].size() == 2
+					and comp.rounds[10].size() == 1
+				),
+				"%s KO bracket 8-4-2" % key
+			)
 			# 8강은 리그 페이즈 상위 8팀
 			var top8: Array = Comp.standings(comp.table).slice(0, 8)
 			for g in comp.rounds[6]:
 				check(g[0] in top8 and g[1] in top8, "%s QF from top 8" % key)
 		if comp.kind == "cup":
-			check(comp.rounds[0].size() == 8 and comp.rounds[1].size() == 8 and comp.rounds[4].size() == 1, "%s cup 16→8→1" % key)
+			check(
+				(
+					comp.rounds[0].size() == 8
+					and comp.rounds[1].size() == 8
+					and comp.rounds[4].size() == 1
+				),
+				"%s cup 16→8→1" % key
+			)
 
 	# 승강 + 대륙대회 진출 규칙 (나라 0으로 확인)
 	var d1: Array = Comp.standings(old[SeasonScript.league_key(0, 1)].table)
@@ -159,12 +187,17 @@ func _init() -> void:
 		check(c.world.clubs[id].div == 2, "relegated")
 	for id in d2.slice(0, 2):
 		check(c.world.clubs[id].div == 1, "promoted")
-	check(c.season.comps[SeasonScript.league_key(0, 1)].teams.has(d2[0]), "promoted team in new div1")
+	check(
+		c.season.comps[SeasonScript.league_key(0, 1)].teams.has(d2[0]), "promoted team in new div1"
+	)
 	for id in d1.slice(0, 2):
 		check(id in c.season.comps.CL.teams, "top 2 → CL")
 	for id in d1.slice(2, 4):
 		check(id in c.season.comps.EL.teams, "3-4 → EL")
-	check(not (d1[4] in c.season.comps.CL.teams or d1[4] in c.season.comps.EL.teams), "5th: no continental")
+	check(
+		not (d1[4] in c.season.comps.CL.teams or d1[4] in c.season.comps.EL.teams),
+		"5th: no continental"
+	)
 	var cup: Dictionary = c.season.comps.C0
 	check(cup.byes.size() == 8 and d2[0] in cup.teams, "cup: promoted team plays round 1")
 
@@ -179,7 +212,9 @@ func _init() -> void:
 	var tiers := {}
 	for cl in c.world.clubs:
 		tiers[cl.tier] = tiers.get(cl.tier, 0) + 1
-	check(lines["명문"] / tiers["명문"] > lines["약팀"] / tiers["약팀"], "big clubs less patient than small")
+	check(
+		lines["명문"] / tiers["명문"] > lines["약팀"] / tiers["약팀"], "big clubs less patient than small"
+	)
 	var c2 = CareerScript.new(7)
 	c2.take_offer(0)
 	c2.board = 0

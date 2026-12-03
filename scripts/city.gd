@@ -8,8 +8,26 @@ const SIDEWALK := 3.0
 const EDGE := 92.0  # 도로 끝
 const V_ROADS := [-64.0, 0.0, 64.0]  # 세로 도로 x
 const H_ROADS := [-58.0, 0.0, 56.0]  # 가로 도로 z
-const SHOPS := ["카페", "편의점", "치킨", "분식", "약국", "꽃집", "빵집", "PC방", "노래방", "안경",
-	"서점", "미용실", "국밥", "세탁소", "문구", "피자", "마트", "헬스"]
+const SHOPS := [
+	"카페",
+	"편의점",
+	"치킨",
+	"분식",
+	"약국",
+	"꽃집",
+	"빵집",
+	"PC방",
+	"노래방",
+	"안경",
+	"서점",
+	"미용실",
+	"국밥",
+	"세탁소",
+	"문구",
+	"피자",
+	"마트",
+	"헬스"
+]
 const WALLS := {
 	"house": ["f6ead2", "fbf6ee", "dfe9f2", "f4d9d4", "e8f0d8", "f2dfb8"],
 	"shop": ["e9dcc6", "d9c4a8", "c9d3dc", "e6cfc0", "bcc9b6", "efe5d3", "d6b9a3"],
@@ -82,6 +100,7 @@ func _process(delta: float) -> void:
 
 # ---------- 도로 ----------
 
+
 func _pt(r: Dictionary, t: float, o: float) -> Vector3:
 	## 도로 기준 좌표(진행 t, 옆 o) → 월드
 	return Vector3(r.c + o, 0, t) if r.v else Vector3(t, 0, r.c + o)
@@ -119,20 +138,29 @@ func _ground() -> void:
 func _roads() -> void:
 	var flat := Basis(Vector3.UP, PI / 2)
 	for r in roads:
-		_box(_size(r, EDGE * 2, rh * 2, 0.04), Color("7a808c"), _pt(r, 0, 0) + Vector3(0, 0.02, 0), false)
+		_box(
+			_size(r, EDGE * 2, rh * 2, 0.04),
+			Color("7a808c"),
+			_pt(r, 0, 0) + Vector3(0, 0.02, 0),
+			false
+		)
 		# 세로 도로 인도는 교차로 모퉁이까지 덮고, 가로 도로 인도는 그 바깥에서 시작
 		for seg in _segments(r, rh if r.v else rh + SIDEWALK):
 			for side in [-1.0, 1.0]:
 				var l: float = seg[1] - seg[0]
-				_box(_size(r, l, SIDEWALK, 0.06), Color("d8d4cc"),
-					_pt(r, (seg[0] + seg[1]) / 2, side * (rh + SIDEWALK / 2)) + Vector3(0, 0.03, 0), false)
+				_box(
+					_size(r, l, SIDEWALK, 0.06),
+					Color("d8d4cc"),
+					_pt(r, (seg[0] + seg[1]) / 2, side * (rh + SIDEWALK / 2)) + Vector3(0, 0.03, 0),
+					false
+				)
 		var basis := Basis() if r.v else flat
 		for seg in _segments(r, rh + SIDEWALK + 0.5):
 			var t: float = seg[0] + 1.5
 			while t < seg[1] - 1.5:
 				_inst("dash", Transform3D(basis, _pt(r, t, 0) + Vector3(0, 0.045, 0)))
 				t += 5.0
-		for cross in (H_ROADS if r.v else V_ROADS):
+		for cross in H_ROADS if r.v else V_ROADS:
 			for side in [-1.0, 1.0]:
 				var t: float = cross + side * (rh + SIDEWALK / 2)
 				var o := -rh + 0.7
@@ -142,6 +170,7 @@ func _roads() -> void:
 
 
 # ---------- 건물 ----------
+
 
 func _zone(p: Vector3) -> String:
 	if absf(p.x) < 26 and absf(p.z) < 24:
@@ -180,7 +209,14 @@ func _buildings() -> void:
 					if w < 5 or not _try_lot(r, t, w, side, zone):
 						t += 2.0
 						continue
-					t += w + (rng.randf_range(1.5, 3.5) if zone == "house" else rng.randf_range(0, 0.8))
+					t += (
+						w
+						+ (
+							rng.randf_range(1.5, 3.5)
+							if zone == "house"
+							else rng.randf_range(0, 0.8)
+						)
+					)
 
 
 func _try_lot(r: Dictionary, t: float, w: float, side: float, zone: String) -> bool:
@@ -213,7 +249,7 @@ func _house(c: Vector3, s: Vector3, w: float, d: float, front: Vector3, along: V
 	var f := _face(c, d, front)
 	var door_x := rng.randf_range(-w / 4, w / 4)
 	_box(Vector3(1.1, 2.0, 0.16), Color("8a5a3c"), f * Vector3(door_x, 1.0, 0.04), true, f.basis)
-	for y in ([1.7, 4.2] if h > 5.6 else [1.7]):
+	for y in [1.7, 4.2] if h > 5.6 else [1.7]:
 		var x := -w / 2 + 1.3
 		while x < w / 2 - 0.9:
 			if y > 2 or absf(x - door_x) > 1.3:
@@ -245,20 +281,35 @@ func _downtown(c: Vector3, s: Vector3, w: float, d: float, front: Vector3, _alon
 	var f := _face(c, d, front)
 	_storefront(f, w)
 	for fl in range(1, floors):  # 통유리 띠창
-		_inst("glass", f * Transform3D(Basis.from_scale(Vector3(w - 1.2, 1.5, 0.1)), Vector3(0, fl * 3.2 + 1.7, 0.03)))
+		_inst(
+			"glass",
+			(
+				f
+				* Transform3D(
+					Basis.from_scale(Vector3(w - 1.2, 1.5, 0.1)), Vector3(0, fl * 3.2 + 1.7, 0.03)
+				)
+			)
+		)
 	# 세로 돌출 간판
 	var color := Color(BRIGHT[rng.randi() % BRIGHT.size()])
 	var sx := (w / 2 - 0.8) * (1 if rng.randf() < 0.5 else -1)
 	_box(Vector3(0.3, 4.4, 1.1), color, f * Vector3(sx, 6.6, 0.7), true, f.basis)
 	var txt: String = SHOPS[rng.randi() % SHOPS.size()]
 	for side in [1.0, -1.0]:  # 돌출 간판 양면에 세로 글씨
-		var lf := f * Transform3D(Basis(Vector3.UP, side * PI / 2), Vector3(sx + side * 0.17, 6.6, 0.7))
+		var lf := (
+			f * Transform3D(Basis(Vector3.UP, side * PI / 2), Vector3(sx + side * 0.17, 6.6, 0.7))
+		)
 		_label("\n".join(_chars(txt)), lf, Color.WHITE, 0.011)
 	if floors >= 6 and rng.randf() < 0.6:  # 옥상 광고판
 		var bc := Color(BRIGHT[rng.randi() % BRIGHT.size()])
 		var bf := f * Transform3D(Basis(), Vector3(0, h + 2.0, -1.0))
 		_box(Vector3(w * 0.7, 2.4, 0.3), bc, bf.origin, true, f.basis)
-		_label(SHOPS[rng.randi() % SHOPS.size()], bf * Transform3D(Basis(), Vector3(0, 0, 0.17)), Color.WHITE, 0.03)
+		_label(
+			SHOPS[rng.randi() % SHOPS.size()],
+			bf * Transform3D(Basis(), Vector3(0, 0, 0.17)),
+			Color.WHITE,
+			0.03
+		)
 
 
 func _chars(s: String) -> PackedStringArray:
@@ -270,11 +321,19 @@ func _chars(s: String) -> PackedStringArray:
 
 func _storefront(f: Transform3D, w: float) -> void:
 	## 1층 가게: 쇼윈도 + 차양 + 간판
-	_inst("glass", f * Transform3D(Basis.from_scale(Vector3(w * 0.8, 2.0, 0.1)), Vector3(0, 1.25, 0.03)))
+	_inst(
+		"glass",
+		f * Transform3D(Basis.from_scale(Vector3(w * 0.8, 2.0, 0.1)), Vector3(0, 1.25, 0.03))
+	)
 	var awning := Color(BRIGHT[rng.randi() % BRIGHT.size()])
 	_box(Vector3(w * 0.9, 0.28, 1.3), awning, f * Vector3(0, 2.75, 0.65), true, f.basis)
 	_box(Vector3(w * 0.75, 0.85, 0.16), Color("fbf7ec"), f * Vector3(0, 3.55, 0.08), true, f.basis)
-	_label(SHOPS[rng.randi() % SHOPS.size()], f * Transform3D(Basis(), Vector3(0, 3.55, 0.18)), awning.darkened(0.25), 0.011)
+	_label(
+		SHOPS[rng.randi() % SHOPS.size()],
+		f * Transform3D(Basis(), Vector3(0, 3.55, 0.18)),
+		awning.darkened(0.25),
+		0.011
+	)
 
 
 func _window(f: Transform3D, x: float, y: float, scale: Vector3) -> void:
@@ -301,6 +360,7 @@ func _label(text: String, xf: Transform3D, color: Color, px: float) -> void:
 
 
 # ---------- 소품 ----------
+
 
 func _street_props() -> void:
 	## 연석 쪽 한 줄: 나무 · 가로등 · 나무 · 벤치(상가) 반복
@@ -342,8 +402,13 @@ func _clear(p: Vector3, margin: float) -> bool:
 
 func _tree(p: Vector3, scale: float) -> void:
 	var s := scale * rng.randf_range(0.85, 1.15)
-	_inst("trunk", Transform3D(Basis.from_scale(Vector3.ONE * scale), p + Vector3(0, 1.2 * scale, 0)))
-	_inst("crown%d" % (rng.randi() % 3), Transform3D(Basis.from_scale(Vector3.ONE * s), p + Vector3(0, 2.4 * scale + 1.1 * s, 0)))
+	_inst(
+		"trunk", Transform3D(Basis.from_scale(Vector3.ONE * scale), p + Vector3(0, 1.2 * scale, 0))
+	)
+	_inst(
+		"crown%d" % (rng.randi() % 3),
+		Transform3D(Basis.from_scale(Vector3.ONE * s), p + Vector3(0, 2.4 * scale + 1.1 * s, 0))
+	)
 	_collide(p + Vector3(0, 1, 0), Vector3(0.6, 2, 0.6))
 
 
@@ -377,16 +442,29 @@ func _walkers() -> void:
 		var start := a.lerp(b, rng.randf())
 		var shirt := Color(SHIRTS[rng.randi() % SHIRTS.size()])
 		var hair := Color(HAIRS[rng.randi() % HAIRS.size()])
-		walkers.append({"node": main._make_chibi(self, start, shirt, hair), "a": a, "b": b,
-			"fwd": rng.randf() < 0.5, "speed": rng.randf_range(1.0, 1.6), "phase": rng.randf() * TAU})
+		walkers.append(
+			{
+				"node": main._make_chibi(self, start, shirt, hair),
+				"a": a,
+				"b": b,
+				"fwd": rng.randf() < 0.5,
+				"speed": rng.randf_range(1.0, 1.6),
+				"phase": rng.randf() * TAU
+			}
+		)
 
 
 func _pick_road() -> Dictionary:
 	var main_roads := roads.filter(func(r): return r.c == 0.0)
-	return main_roads[rng.randi() % main_roads.size()] if rng.randf() < 0.75 else roads[rng.randi() % roads.size()]
+	return (
+		main_roads[rng.randi() % main_roads.size()]
+		if rng.randf() < 0.75
+		else roads[rng.randi() % roads.size()]
+	)
 
 
 # ---------- 그리기 유틸 ----------
+
 
 func _mat(color: Color, outline: bool) -> Material:
 	var key := "%s%s" % [color.to_html(), outline]
@@ -404,7 +482,9 @@ func _add(mesh: Mesh, color: Color, pos: Vector3, outline := true) -> MeshInstan
 	return mi
 
 
-func _box(size: Vector3, color: Color, pos: Vector3, outline := true, basis := Basis()) -> MeshInstance3D:
+func _box(
+	size: Vector3, color: Color, pos: Vector3, outline := true, basis := Basis()
+) -> MeshInstance3D:
 	var b := BoxMesh.new()
 	b.size = size
 	var mi := _add(b, color, pos, outline)

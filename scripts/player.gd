@@ -4,6 +4,7 @@ extends CharacterBody3D
 const SPEED := 5.0
 var cam_yaw := 0.0  # main.gd 가 매 프레임 카메라 방향을 넣어준다
 
+
 func _physics_process(delta: float) -> void:
 	var input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var dir := Vector3(input.x, 0, input.y).rotated(Vector3.UP, cam_yaw)

@@ -9,11 +9,11 @@ const SeasonScript := preload("res://scripts/season.gd")
 const Comp := preload("res://scripts/competition.gd")
 
 const WEEKDAYS := ["월", "화", "수", "목", "금", "토", "일"]
-const SEASON_DAYS := SeasonScript.YEAR_WEEKS * 7   # 1년 = 휴식기 6주 + 경기 22주
+const SEASON_DAYS := SeasonScript.YEAR_WEEKS * 7  # 1년 = 휴식기 6주 + 경기 22주
 const START_BOARD := 60
-const SACK_GRACE := 6        # 부임 후 이 경기 수까지는 경질 없음
-const CRISIS_LOSSES := 5     # 위기 트리거: 연패 수
-const CRISIS_GAP := 4        # 위기 트리거: 목표보다 이만큼 이상 아래
+const SACK_GRACE := 6  # 부임 후 이 경기 수까지는 경질 없음
+const CRISIS_LOSSES := 5  # 위기 트리거: 연패 수
+const CRISIS_GAP := 4  # 위기 트리거: 목표보다 이만큼 이상 아래
 const START_FAME := 10
 const TACTICS := {
 	"attack": {"name": "공격 앞으로", "for": 1.3, "against": 1.25},
@@ -27,26 +27,26 @@ const PRESS_ANSWERS := [
 ]
 
 var rng := RandomNumberGenerator.new()
-var world: Dictionary          # {countries, clubs}
-var season                     # season.gd
+var world: Dictionary  # {countries, clubs}
+var season  # season.gd
 var season_no := 1
-var season_start := 1          # 이번 시즌 첫날(월요일)의 day
+var season_start := 1  # 이번 시즌 첫날(월요일)의 day
 var day := 1
-var club := -1                 # -1 = 무직
+var club := -1  # -1 = 무직
 var money := 0
 var salary_year := 0
 var win_bonus := 0
-var fame := START_FAME         # 감독 명성 0~100: 받을 수 있는 제의와 이사회 기대치를 바꾼다
-var target := 0                # 이사회 목표: 리그 N위 이내
-var form := 0                  # 이번 주 훈련 누적 (0~10), 경기 후 초기화
+var fame := START_FAME  # 감독 명성 0~100: 받을 수 있는 제의와 이사회 기대치를 바꾼다
+var target := 0  # 이사회 목표: 리그 N위 이내
+var form := 0  # 이번 주 훈련 누적 (0~10), 경기 후 초기화
 var trained_today := false
 var played_today := false
 var press_pending := false
-var board := 50                # 이사회 신뢰 0~100
-var media := 50                # 언론 관계 0~100
+var board := 50  # 이사회 신뢰 0~100
+var media := 50  # 언론 관계 0~100
 var last_result := {}
-var pending_offers: Array = [] # [{club, salary, target}] — UI가 보여주고 take_offer/decline_offers
-var history: Array = []        # 시즌·경질 기록 (나중에 평판·기사에 쓸 것)
+var pending_offers: Array = []  # [{club, salary, target}] — UI가 보여주고 take_offer/decline_offers
+var history: Array = []  # 시즌·경질 기록 (나중에 평판·기사에 쓸 것)
 var matches_in_job := 0
 var loss_streak := 0
 
@@ -67,6 +67,7 @@ func _init(seed_value := 0) -> void:
 
 
 # ---------- 달력 ----------
+
 
 func weekday() -> int:
 	return (day - 1) % 7
@@ -151,6 +152,7 @@ func sleep() -> Array:
 
 # ---------- 훈련 / 경기 ----------
 
+
 func train() -> bool:
 	if trained_today or not employed():
 		return false
@@ -179,7 +181,9 @@ func play_match(tactic: String) -> Dictionary:
 	var theirs := strength(m.opp)
 	var gf := Comp.goals(rng, ours, theirs, t["for"])
 	var ga := Comp.goals(rng, theirs, ours, t.against)
-	season.sim_day(sd(), {"key": m.key, "ri": m.ri, "idx": m.idx, "score": [gf, ga] if m.home else [ga, gf]})
+	season.sim_day(
+		sd(), {"key": m.key, "ri": m.ri, "idx": m.idx, "score": [gf, ga] if m.home else [ga, gf]}
+	)
 	var winner: int = season.comps[m.key].results[m.ri][m.idx][2]
 
 	var outcome := "draw"
@@ -206,8 +210,14 @@ func play_match(tactic: String) -> Dictionary:
 		var final: bool = m.ri == season.comps[m.key].weeks.size() - 1
 		ko = ("우승!" if final else "다음 라운드 진출!") if winner == club else "탈락."
 	last_result = {
-		"gf": gf, "ga": ga, "outcome": outcome, "opp": club_name(m.opp), "home": m.home,
-		"board_delta": board_delta, "label": season.label(m.key, m.ri), "ko": ko,
+		"gf": gf,
+		"ga": ga,
+		"outcome": outcome,
+		"opp": club_name(m.opp),
+		"home": m.home,
+		"board_delta": board_delta,
+		"label": season.label(m.key, m.ri),
+		"ko": ko,
 		"others": season.round_lines(m.key, m.ri, club),
 		"summary": "%s %d : %d %s (%s)" % [club_name(), gf, ga, club_name(m.opp), label],
 	}
@@ -216,6 +226,7 @@ func play_match(tactic: String) -> Dictionary:
 
 
 # ---------- 기자회견 ----------
+
 
 func press_question() -> String:
 	match last_result.get("outcome", ""):
@@ -237,6 +248,7 @@ func press(answer: int) -> String:
 
 
 # ---------- 순위 ----------
+
 
 func league_key(id := -2) -> String:
 	id = club if id == -2 else id
@@ -267,6 +279,7 @@ func target_text(id := -2, t := -1) -> String:
 
 
 # ---------- 이사회 기대치 · 제의 ----------
+
 
 ## 구단 현실: 리그 안에서 전력 순위와 예산 순위의 평균.
 func realistic_rank(id: int) -> int:
@@ -314,7 +327,10 @@ func start_offers() -> Array:
 	var picked := [pool[0]]
 	WorldDB._shuffle(pool, rng)
 	for id in pool:
-		if picked.size() < 3 and picked.all(func(p): return world.clubs[p].country != world.clubs[id].country):
+		if (
+			picked.size() < 3
+			and picked.all(func(p): return world.clubs[p].country != world.clubs[id].country)
+		):
 			picked.append(id)
 	return picked.map(func(id): return _offer(id))
 
@@ -323,7 +339,11 @@ func start_offers() -> Array:
 func _offers(up: bool) -> Array:
 	var pool := []
 	for c in world.clubs:
-		if c.id != club and required_fame(c.id) <= fame and (not up or c.strength >= strength(club) - 2):
+		if (
+			c.id != club
+			and required_fame(c.id) <= fame
+			and (not up or c.strength >= strength(club) - 2)
+		):
 			pool.append(c.id)
 	pool.sort_custom(func(a, b): return strength(a) > strength(b))
 	pool = pool.slice(0, 6)
@@ -333,8 +353,17 @@ func _offers(up: bool) -> Array:
 
 func offer_text(o: Dictionary) -> String:
 	var c: Dictionary = world.clubs[o.club]
-	return "%s — %s %d부 · %s · 연봉 %s · 목표 %s" % [
-		c.name, world.countries[c.country].name, c.div, c.tier, won(o.salary), target_text(o.club, o.target)]
+	return (
+		"%s — %s %d부 · %s · 연봉 %s · 목표 %s"
+		% [
+			c.name,
+			world.countries[c.country].name,
+			c.div,
+			c.tier,
+			won(o.salary),
+			target_text(o.club, o.target)
+		]
+	)
 
 
 func take_offer(i: int) -> String:
@@ -351,8 +380,10 @@ func take_offer(i: int) -> String:
 	form = 0
 	press_pending = false
 	pending_offers = []
-	return "%s 감독 부임! 연봉 %s, 계약금 %s 입금. 이사회 목표: 리그 %s" % [
-		club_name(), won(salary_year), won(signing), target_text()]
+	return (
+		"%s 감독 부임! 연봉 %s, 계약금 %s 입금. 이사회 목표: 리그 %s"
+		% [club_name(), won(salary_year), won(signing), target_text()]
+	)
 
 
 func decline_offers() -> void:
@@ -384,6 +415,7 @@ func _check_sack() -> Array:
 
 
 # ---------- 시즌 넘김 ----------
+
 
 func _end_season() -> Array:
 	var msgs := ["── 시즌 %d 종료 ──" % season_no]
@@ -428,7 +460,7 @@ func _end_season() -> Array:
 		var d2: Array = Comp.standings(cs[SeasonScript.league_key(c, 2)].table)
 		cl += d1.slice(0, 2)
 		el += d1.slice(2, 4)
-		for id in d1.slice(10) :
+		for id in d1.slice(10):
 			world.clubs[id].div = 2
 		for id in d2.slice(0, 2):
 			world.clubs[id].div = 1
