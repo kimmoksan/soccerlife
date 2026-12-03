@@ -8,6 +8,7 @@ const OUTLINE := preload("res://shaders/outline.gdshader")
 const INK_EDGES := preload("res://shaders/ink_edges.gdshader")
 const PlayerScript := preload("res://scripts/player.gd")
 const CareerScript := preload("res://scripts/career.gd")
+const CityScript := preload("res://scripts/city.gd")
 
 const STYLES := {
 	# 둥글고 밝은 SD 카툰: 옅은 그늘, 색 있는 얇은 외곽선, 가장자리 하이라이트
@@ -54,10 +55,9 @@ func _ready() -> void:
 	font.font_names = PackedStringArray(["Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo"])
 	_setup_input()
 	_build_environment()
-	_build_ground()
+	CityScript.new().build(self)  # 땅·도로·건물·소품·행인
 	for p in PLACES:
 		_build_place(p)
-	_build_filler()
 	_build_npcs()
 	_build_player()
 	_build_hud()
@@ -248,21 +248,6 @@ func _build_environment() -> void:
 	add_child(sun)
 
 
-func _build_ground() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(600, 600)
-	_mesh(plane, Color("9ccc7a"), Vector3.ZERO, false)
-	var body := StaticBody3D.new()
-	var cs := CollisionShape3D.new()
-	cs.shape = WorldBoundaryShape3D.new()
-	body.add_child(cs)
-	add_child(body)
-	for size in [Vector3(140, 0.05, ROAD_HALF * 2), Vector3(ROAD_HALF * 2, 0.05, 140)]:
-		var b := BoxMesh.new()
-		b.size = size
-		_mesh(b, Color("d8d4cc"), Vector3(0, 0.025, 0), false)
-
-
 func _build_place(p: Dictionary) -> void:
 	var size: Vector3 = p.size
 	var pos: Vector3 = p.pos
@@ -306,52 +291,6 @@ func _build_place(p: Dictionary) -> void:
 	add_child(area)
 	area.body_entered.connect(func(b): if b == player: _enter(p))
 	area.body_exited.connect(func(b): if b == player: _exit(p))
-
-
-func _build_filler() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-	for i in 70:
-		var pos := Vector3(rng.randf_range(-68, 68), 0, rng.randf_range(-68, 68))
-		if not _is_free(pos, 2.5):
-			continue
-		_tree(pos, rng)
-	for i in 40:
-		var pos := Vector3(rng.randf_range(-70, 70), 0, rng.randf_range(-70, 70))
-		if maxf(absf(pos.x), absf(pos.z)) < 52 or not _is_free(pos, 6):
-			continue
-		var size := Vector3(rng.randf_range(5, 9), rng.randf_range(4, 14), rng.randf_range(5, 9))
-		var b := BoxMesh.new()
-		b.size = size
-		_mesh(b, Color.from_hsv(rng.randf(), 0.18, 0.92), pos + Vector3(0, size.y / 2, 0))
-		_static_box(pos + Vector3(0, size.y / 2, 0), size)
-
-
-func _is_free(pos: Vector3, margin: float) -> bool:
-	if absf(pos.x) < ROAD_HALF + margin or absf(pos.z) < ROAD_HALF + margin:
-		return false
-	for p in PLACES:
-		var size: Vector3 = p.size
-		var d: Vector3 = (pos - p.pos).abs()
-		if d.x < size.x / 2 + margin + 6 and d.z < size.z / 2 + margin + 3:
-			return false
-		if absf(pos.z - p.pos.z) < 2 + margin and absf(pos.x) < absf(p.pos.x):
-			return false
-	return true
-
-
-func _tree(pos: Vector3, rng: RandomNumberGenerator) -> void:
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.25
-	trunk.bottom_radius = 0.35
-	trunk.height = 1.6
-	_mesh(trunk, Color("8a5a3c"), pos + Vector3(0, 0.8, 0))
-	var r := rng.randf_range(1.2, 1.9)
-	var crown := SphereMesh.new()
-	crown.radius = r
-	crown.height = r * 2
-	_mesh(crown, Color("6cbf5e").lerp(Color("3f8f4f"), rng.randf()), pos + Vector3(0, 1.6 + r * 0.8, 0))
-	_static_box(pos + Vector3(0, 1, 0), Vector3(0.7, 2, 0.7))
 
 
 ## 머리 큰 SD 캐릭터 (임시). 발바닥이 pos.
