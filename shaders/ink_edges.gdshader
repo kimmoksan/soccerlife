@@ -20,14 +20,19 @@ void fragment() {
 	vec2 px = thickness / VIEWPORT_SIZE;
 	float d = lin_depth(SCREEN_UV, INV_PROJECTION_MATRIX);
 	vec3 n = texture(normal_tex, SCREEN_UV).xyz * 2.0 - 1.0;
-	float edge = 0.0;
 	vec2 offs[4] = vec2[](vec2(px.x, 0.0), vec2(-px.x, 0.0), vec2(0.0, px.y), vec2(0.0, -px.y));
+	float inv[4];
+	float edge = 0.0;
 	for (int i = 0; i < 4; i++) {
 		vec2 uv = clamp(SCREEN_UV + offs[i], vec2(0.0), vec2(1.0));
-		edge = max(edge, step(0.5, abs(lin_depth(uv, INV_PROJECTION_MATRIX) - d)));
+		inv[i] = 1.0 / lin_depth(uv, INV_PROJECTION_MATRIX);
 		vec3 nn = texture(normal_tex, uv).xyz * 2.0 - 1.0;
 		edge = max(edge, step(0.6, 1.0 - dot(n, nn)));
 	}
+	// 평면은 화면에서 1/깊이가 직선으로 변하므로 2차 차분이 0. 비스듬한 먼 땅에는 선이 안 생긴다.
+	float c = 1.0 / d;
+	float lap = abs(inv[0] + inv[1] - 2.0 * c) + abs(inv[2] + inv[3] - 2.0 * c);
+	edge = max(edge, step(0.08 * c, lap));
 	ALBEDO = ink.rgb;
-	ALPHA = edge * ink.a;
+	ALPHA = edge * ink.a * (1.0 - smoothstep(40.0, 90.0, d));  // 원경은 선을 흐리게
 }

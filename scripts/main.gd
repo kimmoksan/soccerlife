@@ -1,7 +1,7 @@
 extends Node3D
-## 프로토타입: 쿼터뷰 도시 + 카툰 셰이딩 + 감독 커리어 루프.
+## 프로토타입: 3인칭 도시 + 카툰 셰이딩 + 감독 커리어 루프.
 ## 지금은 임시 도형. Tripo 모델이 준비되면 _build_place / _make_chibi 의 메시만 교체한다.
-## 실행 인자 (-- 뒤): --style=sd|comic  --capture --out=경로  --demo-match
+## 실행 인자 (-- 뒤): --style=sd|comic  --capture --out=경로  --demo-match  --spawn=x,z  --look=x,z
 
 const TOON := preload("res://shaders/toon.gdshader")
 const OUTLINE := preload("res://shaders/outline.gdshader")
@@ -12,10 +12,10 @@ const CareerScript := preload("res://scripts/career.gd")
 const STYLES := {
 	# 둥글고 밝은 SD 카툰: 옅은 그늘, 색 있는 얇은 외곽선, 가장자리 하이라이트
 	"sd": {"shadow": 0.45, "hatch": false, "rim": 0.35, "outline": 0.07, "tint_outline": true,
-		"sat": 0.85, "ink_edges": false, "sky": "c8e8f7", "sun": "fff4e0"},
+		"sat": 0.85, "ink_edges": false, "sky": "6fb6ec", "horizon": "d9eef8", "sun": "fff4e0"},
 	# 코믹 잉크: 진한 그늘 + 사선 해칭, 굵은 검은 선, 채도 높게
 	"comic": {"shadow": 0.22, "hatch": true, "rim": 0.0, "outline": 0.14, "tint_outline": false,
-		"sat": 1.25, "ink_edges": true, "sky": "f1d29a", "sun": "ffe2b0"},
+		"sat": 1.25, "ink_edges": true, "sky": "5aa0d8", "horizon": "f1d29a", "sun": "ffe2b0"},
 }
 const PLACES := [
 	{"id": "home", "name": "집", "pos": Vector3(-30, 0, 25), "size": Vector3(8, 5, 8), "color": Color("f2c48d")},
@@ -25,13 +25,15 @@ const PLACES := [
 ]
 const KIT := Color("4aa3df")  # 한강 유나이티드 유니폼
 const ROAD_HALF := 4.0
-const CAM_DIST := 60.0
+const MOUSE_SENS := 0.003
 
 var style: Dictionary = STYLES.sd
 var career = CareerScript.new()
 var font := SystemFont.new()
 var player: CharacterBody3D
 var camera: Camera3D
+var cam_pivot: Node3D
+var cam_arm: SpringArm3D
 var hud: Label
 var prompt: Label
 var toast: Label
@@ -70,12 +72,36 @@ func _ready() -> void:
 		if a.begins_with("--spawn="):  # 캡처용 시작 위치 x,z
 			var xz := a.substr(8).split(",")
 			player.position = Vector3(float(xz[0]), 1, float(xz[1]))
+		elif a.begins_with("--look="):  # 캡처용: 이 지점을 바라보게
+			var xz := a.substr(7).split(",")
+			var d := Vector3(float(xz[0]), 0, float(xz[1])) - player.position
+			cam_pivot.rotation.y = atan2(-d.x, -d.z)
+			cam_pivot.rotation.x = deg_to_rad(-18)
+			player.rotation.y = cam_pivot.rotation.y
 	if "--capture" in args:
 		_capture()
 
 
 func _process(_delta: float) -> void:
-	camera.position = player.position + camera.basis.z * CAM_DIST
+	cam_pivot.position = player.position + Vector3(0, 1.1, 0)
+	player.cam_yaw = cam_pivot.rotation.y
+
+
+func _input(event: InputEvent) -> void:
+	if dialog.visible:
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		cam_pivot.rotation.y -= event.relative.x * MOUSE_SENS
+		cam_pivot.rotation.x = clampf(cam_pivot.rotation.x - event.relative.y * MOUSE_SENS, deg_to_rad(-60), deg_to_rad(25))
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_arm.spring_length = maxf(cam_arm.spring_length - 0.5, 2.0)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_arm.spring_length = minf(cam_arm.spring_length + 0.5, 10.0)
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -188,8 +214,19 @@ func _setup_input() -> void:
 
 func _build_environment() -> void:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(style.sky)
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(style.sky)
+	sky_mat.sky_horizon_color = Color(style.horizon)
+	sky_mat.ground_horizon_color = Color(style.horizon)
+	sky_mat.ground_bottom_color = Color("7da862")
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.fog_enabled = true
+	env.fog_light_color = Color(style.horizon)
+	env.fog_density = 0.0025
+	env.fog_sky_affect = 0.0
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("c9d6ff")
 	env.ambient_light_energy = 0.5
@@ -206,12 +243,14 @@ func _build_environment() -> void:
 	sun.light_energy = 1.3
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 150.0
+	sun.shadow_bias = 0.15  # 3인칭 낮은 시점에서 먼 땅에 그림자 얼룩(acne) 방지
+	sun.shadow_normal_bias = 2.5
 	add_child(sun)
 
 
 func _build_ground() -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(150, 150)
+	plane.size = Vector2(600, 600)
 	_mesh(plane, Color("9ccc7a"), Vector3.ZERO, false)
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -338,6 +377,10 @@ func _make_chibi(parent: Node3D, pos: Vector3, shirt: Color, hair: Color, yaw :=
 	hair_mesh.radius = 0.5
 	hair_mesh.height = 0.62
 	_mesh(hair_mesh, hair, Vector3(0, 1.68, 0.06), true, root)
+	var back_hair := SphereMesh.new()  # 뒤통수
+	back_hair.radius = 0.46
+	back_hair.height = 0.8
+	_mesh(back_hair, hair, Vector3(0, 1.5, 0.1), true, root)
 	for x in [-0.16, 0.16]:
 		var eye := SphereMesh.new()
 		eye.radius = 0.06
@@ -369,12 +412,21 @@ func _build_player() -> void:
 	player.add_child(cs)
 	add_child(player)
 
+	# 3인칭: 피벗(플레이어 머리 높이) → 스프링암(벽에 닿으면 당겨짐) → 카메라(살짝 오른쪽 어깨 너머)
+	cam_pivot = Node3D.new()
+	cam_pivot.rotation_degrees = Vector3(-18, 0, 0)
+	add_child(cam_pivot)
+	cam_arm = SpringArm3D.new()
+	cam_arm.spring_length = 6.0
+	cam_arm.margin = 0.3
+	cam_arm.add_excluded_object(player.get_rid())
+	cam_pivot.add_child(cam_arm)
 	camera = Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 26
-	camera.rotation_degrees = Vector3(-35, 45, 0)
-	add_child(camera)
-	camera.position = player.position + camera.basis.z * CAM_DIST
+	camera.fov = 65
+	camera.h_offset = 0.6
+	cam_arm.add_child(camera)
+	cam_pivot.position = player.position + Vector3(0, 1.1, 0)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if style.ink_edges:
 		var quad := MeshInstance3D.new()
 		var qm := QuadMesh.new()
@@ -461,11 +513,13 @@ func _show_dialog(title: String, body: String, options: Array) -> void:
 		dialog_actions.append(options[i][1])
 	dialog.visible = true
 	player.set_physics_process(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _close_dialog() -> void:
 	dialog.visible = false
 	player.set_physics_process(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _column(root: Control, align: BoxContainer.AlignmentMode, margin: int) -> VBoxContainer:
