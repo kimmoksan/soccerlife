@@ -630,6 +630,82 @@ static var HAND := {
 		],
 		"speed": {"avenue": 50, "street": 30},
 	},
+	# 베를린: 평지. 넓고 곧은 큰길, 큰 블록(5~6층 집이 안뜰을 두름), 도시를 가로지르는 강, 서쪽 큰 숲공원·남쪽 빈 비행장 들판,
+	# 남서·남동 호수, 동쪽 방사형 광장 옆 높은 TV탑. 구역마다 블록 방향이 조금씩 다름
+	"베를린":
+	{
+		"name": "베를린",
+		"map": "berlin",
+		"country": "독일",
+		"seed": 8831,
+		"size": 3000.0,
+		"identity":
+		{
+			"terrain": "river",
+			"roads": "grid",
+			"curve": 8.0,
+			"height_mul": 1.0,
+			"palette": ["e8e2d6", "efe3c4", "d5dce4", "dfe6d2", "e6d2bc", "c8c8c0", "f2e6cf"],
+			"roofs": ["5a5f6a", "9a3b2a", "6a6f7a"],
+			"transit": ["metro", "tram"],
+			"props": ["tree", "lamp", "bench", "bin", "tree"],
+			"sky": {"sky": "86b2d8", "horizon": "dfe6ea", "sun": "fff2e0", "fog": 0.0026, "sun_pitch": -40.0},
+			"clothing": ["263238", "37474f", "1a1a2e", "5d4037", "f5f0e6", "455a64", "7f8c8d", "b71c1c"],
+		},
+		"avenues":
+		[
+			{"pts": [Vector2(0, -1450), Vector2(0, 1450)], "bridge": true},  # 원점 남북 (강을 다리로)
+			{"pts": [Vector2(-1450, 0), Vector2(1450, 0)], "straight": true},  # 원점 동서 (숲공원을 지나는 큰길)
+			{"pts": [Vector2(500, -300), Vector2(1450, -180)], "straight": true, "rh": 7.0},  # 동쪽 광장에서 뻗는 아주 넓은 큰길
+			{"pts": [Vector2(500, -300), Vector2(-60, -420)], "straight": true, "tram": true},
+			{"pts": [Vector2(500, -300), Vector2(700, -1450)], "straight": true, "tram": true},
+			{"pts": [Vector2(-350, 220), Vector2(-1450, 760)], "straight": true},  # 남서 쇼핑 큰길
+			{"pts": [Vector2(-1450, -620), Vector2(-700, -560), Vector2(-200, -760), Vector2(400, -820), Vector2(1450, -760)], "bridge": true},
+			{"pts": [Vector2(-1450, 450), Vector2(1450, 520)], "straight": true},
+			{"pts": [Vector2(-700, -1450), Vector2(-720, 1450)], "bridge": true},
+			{"pts": [Vector2(800, -1450), Vector2(780, 1450)], "bridge": true},
+			{"pts": [Vector2(1300, -300), Vector2(1450, 1450)], "bridge": true},
+		],
+		"districts":
+		[
+			{"id": "mitte", "at": Vector2(200, -420), "w": 1.1, "zone": "downtown", "pattern": "grid", "angle": 8.0, "street": 110.0, "rh": 4.0},
+			{"id": "alex", "at": Vector2(500, -300), "w": 2.0, "zone": "tower", "pattern": "radial", "angle": 4.0, "street": 70.0, "rh": 4.0, "spokes": 6},
+			{"id": "kreuzberg", "at": Vector2(300, 450), "zone": "apartment", "pattern": "grid", "angle": -12.0, "street": 130.0, "rh": 3.6},
+			{"id": "prenzlauer", "at": Vector2(300, -1050), "zone": "apartment", "pattern": "grid", "angle": 20.0, "street": 120.0, "rh": 3.6},
+			{"id": "charlottenburg", "at": Vector2(-1000, 0), "zone": "apartment", "pattern": "grid", "angle": -25.0, "street": 120.0, "rh": 3.6},
+			{"id": "friedrichshain", "at": Vector2(1050, -150), "zone": "apartment", "pattern": "grid", "angle": 0.0, "street": 140.0, "rh": 3.8},
+			{"id": "neukoelln", "at": Vector2(950, 850), "zone": "apartment", "pattern": "grid", "angle": 30.0, "street": 110.0, "rh": 3.6},
+			{"id": "wedding", "at": Vector2(-550, -1050), "zone": "apartment", "pattern": "grid", "angle": -5.0, "street": 110.0, "rh": 3.6},
+			{"id": "grunewald", "at": Vector2(-1100, 1050), "zone": "villa", "pattern": "organic", "angle": 10.0, "street": 80.0, "rh": 3.0},
+			{"id": "potsdamer", "at": Vector2(-180, 200), "w": 2.4, "zone": "tower", "pattern": "grid", "angle": -10.0, "street": 70.0, "rh": 4.0},
+		],
+		"zones":
+		{
+			"apartment": {"floors": [4, 5], "fh": 3.3, "w": [14.0, 22.0], "d": [12.0, 16.0], "gap": [0.0, 0.8], "roof": "gable", "store": 0.35},
+			"downtown": {"floors": [5, 7], "fh": 3.3},
+			"tower": {"floors": [12, 26], "palette": ["9fb8cc", "c8d4dc", "8fa3b8", "e8e2d6"]},
+		},
+		"water":
+		[
+			{"kind": "ribbon", "pts": [Vector2(-1800, -700), Vector2(-900, -350), Vector2(-300, -200), Vector2(200, -120), Vector2(700, -230), Vector2(1200, 100), Vector2(1800, 350)], "w": 50.0, "meander": 40.0},
+			{"kind": "poly", "pts": [Vector2(-1500, 900), Vector2(-1300, 830), Vector2(-1120, 960), Vector2(-1150, 1200), Vector2(-1350, 1320), Vector2(-1500, 1250)]},  # 남서 호수
+			{"kind": "poly", "pts": [Vector2(1500, 1000), Vector2(1250, 1060), Vector2(1150, 1250), Vector2(1300, 1400), Vector2(1500, 1400)]},  # 남동 호수
+		],
+		"ferries": [],
+		"hills": [],
+		"parks": [{"at": Vector2(-480, -60), "r": 250.0}, {"at": Vector2(-1150, 650), "r": 260.0}, {"at": Vector2(300, 950), "r": 240.0}],
+		"plazas": [{"at": Vector2(500, -300), "r": 50.0}],
+		"landmarks":
+		[
+			{"kind": "stadium", "name": "서쪽 큰 경기장", "pos": Vector2(-1250, -320), "size": Vector3(180, 34, 140), "color": "2a5db0"},
+			{"kind": "stadium", "name": "북동 경기장", "pos": Vector2(1100, -950), "size": Vector3(120, 22, 90), "color": "c0392b"},
+			{"kind": "stadium", "name": "강가 경기장", "pos": Vector2(1150, 450), "size": Vector3(110, 20, 80), "color": "e3c23a"},
+			{"kind": "tower", "name": "TV탑", "pos": Vector2(580, -390), "size": Vector3(14, 150, 14), "color": "c8ccd2"},
+			{"kind": "hall", "name": "의회", "pos": Vector2(-100, -330), "size": Vector3(60, 26, 40), "color": "d9cdb4"},
+			{"kind": "cathedral", "name": "강가 대성당", "pos": Vector2(250, -270), "size": Vector3(50, 40, 40), "color": "8a9a8a"},
+		],
+		"speed": {"avenue": 50, "street": 30},
+	},
 }
 
 
