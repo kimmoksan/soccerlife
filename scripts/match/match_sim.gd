@@ -103,6 +103,8 @@ var tackle_cd := PackedInt32Array()
 var decide_at := PackedInt32Array()
 var search_n := PackedInt32Array()
 var search_off := PackedVector2Array()
+var run_until := PackedInt32Array()  # 주고 달리기 끝나는 틱
+var run_tgt := PackedVector2Array()
 
 # 능력치 파생값 (0~1)
 var a_touch := PackedFloat32Array()
@@ -244,6 +246,8 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 	]:
 		arr.resize(N)
 	search_off.resize(N)
+	run_until.resize(N)
+	run_tgt.resize(N)
 	for arr in [touch_cd, tackle_cd, decide_at, search_n]:
 		arr.resize(N)
 	for arr in [
@@ -493,10 +497,9 @@ func step() -> void:
 	_ball()
 	if prof_on:
 		_pf("ball", p0)
-	if owner >= 0:
-		st.poss_ticks[team[owner]] += 1
 	if restart == Restart.NONE:
 		live_ticks += 1
+		st.poss_ticks[poss_team] += 1  # 점유: 마지막으로 통제한 팀 (패스 비행 중 포함, 죽은 공 제외)
 	if half_ticks >= half_len and restart == Restart.NONE and shot == Shot.NONE:
 		if half == 1:
 			_new_half(2)
@@ -885,7 +888,10 @@ func _brain_inner(i: int) -> void:
 				tgt[i] = goal_of(1 - t).lerp(op, 0.45)
 				urg[i] = 1.0
 		return
-	if poss_team == t and phase[t] != Phase.TRANS_LOSS:
+	if poss_team == t and phase[t] != Phase.TRANS_LOSS and run_until[i] > tick:
+		_why(i, "run")  # 주고 달리기: 방금 준 공을 다시 받으러 앞 공간으로
+		tgt[i] = run_tgt[i]
+	elif poss_team == t and phase[t] != Phase.TRANS_LOSS:
 		_why(i, "space")
 		tgt[i] = _space_search(i, a, r)
 	else:
@@ -950,6 +956,13 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 	var nf := facing[nd]
 	var np := pos[nd]
 	var blind_b := 0.2 * a_offb[i]
+	# 침투 타이밍: 공 가진 동료가 곧 판단하고(0.4초 안) 크게 압박받지 않으면 라인 뒤로 출발
+	var go_run := (
+		can_run
+		and 105.0 - offside_u[t] > 18.0
+		and decide_at[owner] - tick < int(0.4 * HZ)
+		and _pressure(1 - t, pos[owner], 3.0) < 0.5
+	)
 	for k in 10:
 		var c := a
 		if k > 0 and k < 9:
@@ -958,6 +971,8 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 			if not can_run:
 				continue
 			c = to_world(t, off, to_v(t, a))  # 뒷공간 침투 후보: 라인 바로 위에서 대기
+			if go_run:
+				c = to_world(t, minf(off + 6.0, 100.0), to_v(t, a))  # 패스 나가는 순간 출발
 		c.x = clampf(c.x, -HL + 1.0, HL - 1.0)
 		c.y = clampf(c.y, -HW + 1.0, HW - 1.0)
 		var cu := c.x * d + HL
@@ -974,7 +989,7 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 		var db := c.distance_squared_to(b)
 		if db > 36.0 and db < 1024.0:
 			sc += 0.15
-		if cu > off:
+		if cu > off and not (k == 9 and go_run):
 			sc -= 3.0
 		if k == 9:
 			sc += 0.5 * run
@@ -1017,6 +1032,9 @@ func _on_ball(i: int) -> void:
 	var cu := to_u(t, p)
 	var alpha := 1.0 + 2.0 * poss_ax
 	var direct := 0.04 + 0.2 * (1.0 - poss_ax)
+	if phase[t] == Phase.TRANS_WIN:
+		# 막 뺏은 순간: 상대가 정리 안 됐을 때 앞으로 (역습 철학일수록 강하게)
+		direct *= 1.5 + 1.5 * (1.0 - poss_ax)
 	var loss_cost := 0.06 * (1.0 - cu / 105.0) + 0.01
 	var keepv := 0.03 * poss_ax  # 소유를 이어 가는 가치 (점유 철학일수록)
 	var temp := 0.03 * (1.0 - a_decide[i]) + 0.004
@@ -1117,7 +1135,8 @@ func _on_ball(i: int) -> void:
 			var da := p.distance_to(aim)
 			if da < 20.0 or da > vrange + 15.0:
 				continue
-			var t_r := maxf(pos[k].distance_to(aim) / spd_max[k] + 0.3, da / 18.0)
+			var lag := 0.3 * (1.0 - clampf(vel[k].x * dirs[t] / 5.0, 0.0, 1.0))  # 이미 뛰고 있으면 출발 지연 없음
+			var t_r := maxf(pos[k].distance_to(aim) / spd_max[k] + lag, da / 18.0)
 			var t_d := 99.0
 			for o in range((1 - t) * 11, (1 - t) * 11 + 11):
 				t_d = minf(t_d, pos[o].distance_to(aim) / spd_max[o])
@@ -1145,8 +1164,31 @@ func _on_ball(i: int) -> void:
 			urg[i] = 0.85
 		2:
 			_kick_pass(i, best_rcv, best_tgt, best_loft, press_now)
+			_give_and_go(i, best_tgt, best_loft, press_now)
 		3:
 			_shoot(i, xg, press_now, false)
+
+
+## 주고 달리기 (2대1·서드맨의 기본): 짧은 땅볼 패스 뒤 앞 공간으로 뛰어 다시 받을 길을 만든다
+func _give_and_go(i: int, aim: Vector2, loft: bool, press: float) -> void:
+	if loft or i % 11 == 0 or pos[i].distance_to(aim) > 18.0:
+		return
+	var t := team[i]
+	var cu := to_u(t, pos[i])
+	if cu < 35.0:
+		return  # 자기 진영 깊은 곳에선 안 뛴다 (레스트 디펜스)
+	var p_go: float = (
+		(0.15 + 0.35 * a_offb[i]) * (0.6 + 0.8 * press) * (0.5 + role[i][MatchTactics.RUN])
+	)
+	if rng.randf() > p_go:
+		return
+	var tu := minf(cu + 12.0, offside_u[t] - 0.5)
+	var v := to_v(t, pos[i])
+	if tu - cu < 4.0:
+		tu = minf(cu + 4.0, offside_u[t] - 0.5)
+		v += 8.0 * (-signf(v) if absf(v) > 12.0 else (1.0 if rng.randf() < 0.5 else -1.0))
+	run_tgt[i] = to_world(t, tu, clampf(v, -30.0, 30.0))
+	run_until[i] = tick + int(1.6 * HZ)
 
 
 ## 실제 슈팅 xG: 위치 + 주변 수비 + GK가 각을 좁혔나

@@ -15,7 +15,16 @@ const NONSENSE := [
 const DT := float(MatchSim.TEAM_EVERY) / MatchSim.HZ
 ## 이 이유 코드로 앵커에서 멀어진 건 정상 (추격·압박·마크·수신 등)
 const FAR_OK := [
-	"chase", "receive", "press", "jockey", "cover", "mark", "track_runner", "on_ball", "restart"
+	"chase",
+	"receive",
+	"press",
+	"jockey",
+	"cover",
+	"mark",
+	"track_runner",
+	"on_ball",
+	"restart",
+	"run"
 ]
 
 
