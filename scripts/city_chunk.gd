@@ -119,6 +119,7 @@ static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionar
 	# 인도 소품: 이 도시의 소품 목록을 돌아가며 (좁은 골목은 벽등)
 	var props: Array = c.ident.props
 	var narrow: bool = r.sw < 2 or r.kind == "alley"
+	var busy: bool = gen.district((r.p0 + r.p1) / 2).zone in ["oldtown", "shop"]
 	for side in [-1.0, 1.0]:
 		var face_yaw := atan2(-side * nrm.x, -side * nrm.y)  # 길 쪽을 본다
 		var t := a + 2.0
@@ -130,7 +131,13 @@ static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionar
 					var wall: Vector3 = c.pt(r, t, side * (r.rh + r.sw + 1.0))
 					if k % 2 == 0 and _on_lot(c, Vector2(wall.x, wall.z), 0.0):  # 벽등은 건물 벽이 있을 때만
 						b.obox.box(c.ground(c.pt(r, t, side * (r.rh + r.sw - 0.3))) + Vector3(0, 3.9, 0), Vector3(0.4, 0.3, 0.4), c._c(Color("fff0b3")))
-					elif "cat" in props and crng.randf() < 0.15:
+					elif busy and crng.randf() < 0.45:  # 구시가지·상가 골목: 노점과 내놓은 물건
+						_stall(c, b.obox, body, c.ground(c.pt(r, t, side * (r.rh + 0.6))), yaw, crng)
+					elif crng.randf() < 0.5:
+						var clutter: Array = ["9a6a3a", "c8703a", "5f8f5a", "d9cbb0"]
+						var q: Vector3 = c.ground(c.pt(r, t, side * (r.rh + r.sw - 0.5)))
+						b.obox.box(q + Vector3(0, 0.3, 0), Vector3(0.6, 0.6, 0.6), c._c(Color(clutter[crng.randi() % clutter.size()])), yaw + crng.randf())
+					elif "cat" in props and crng.randf() < 0.3:
 						CityDraw.prop(c, "cat", p, yaw, b, body, crng)
 				elif r.kind == "avenue" and k % 4 == 3 and crng.randf() < 0.5:  # 주차된 차
 					_parked_car(c, b.obox, body, c.ground(c.pt(r, t, side * (r.rh - 1.1))), yaw, crng)
@@ -139,7 +146,18 @@ static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionar
 					var lp: Vector3 = c.ground(c.pt(r, t, side * (r.rh + 0.5))) if kind == "lamp" else p
 					CityDraw.prop(c, kind, lp, face_yaw, b, body, crng)
 			k += 1
-			t += 6.0 if not narrow else 9.0
+			t += 6.0 if not narrow else 4.5  # 좁은 길은 촘촘히
+
+
+static func _stall(c: Node3D, obox: Batch, body: StaticBody3D, p: Vector3, yaw: float, crng: RandomNumberGenerator) -> void:
+	## 골목 노점: 좌판 + 물건 + 색 차양
+	var goods: Array = ["e8505b", "f2a541", "6cbf5e", "f6d55c", "b58bd6"]
+	obox.box(p + Vector3(0, 0.45, 0), Vector3(1.0, 0.9, 1.8), c._c(Color("a8825a")), yaw)
+	obox.box(p + Vector3(0, 0.98, 0), Vector3(0.8, 0.16, 1.6), c._c(Color(goods[crng.randi() % goods.size()])), yaw)
+	obox.box(p + Vector3(0, 2.2, 0), Vector3(1.4, 0.1, 2.2), c._c(Color(BRIGHT[crng.randi() % BRIGHT.size()])), yaw)
+	for k in [-1.0, 1.0]:  # 차양 기둥
+		obox.box(p + Vector3(0, 1.1, 0) + Vector3(0, 0, k * 1.0).rotated(Vector3.UP, yaw), Vector3(0.08, 2.2, 0.08), c._c(Color("6a5040")), yaw)
+	c.shape(body, p + Vector3(0, 0.45, 0), Vector3(1.0, 0.9, 1.8), yaw)
 
 
 static func _parked_car(

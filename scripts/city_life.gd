@@ -28,7 +28,8 @@ const WALK_CURVE := [
 	0.35,
 	0.15
 ]
-const MAX_WALKERS := 36
+const MAX_WALKERS := 60
+const BUSY := ["oldtown", "shop", "downtown"]  # 사람이 몰리는 구역 (행인을 여기 더 많이 둔다)
 const CROSS_P := 0.5  # 길 끝에서 건너편으로 건널 확률
 const RECOGNIZE_R := 5.0
 const SHOUTS := ["감독님!", "어제 경기 봤어요!", "사인해 주세요!", "이번 시즌 기대해요!", "힘내세요 감독님!"]
@@ -62,7 +63,7 @@ static func _place(c: Node3D, w: Dictionary, p: Vector3, min_d: float) -> void:
 	## 근처 인도 아무 곳에 다시 배치 (멀어진 행인 재활용)
 	var gen = c.gen
 	for tries in 12:
-		var off: Vector2 = Vector2.from_angle(c.rng.randf() * TAU) * c.rng.randf_range(min_d, 110.0)
+		var off: Vector2 = Vector2.from_angle(c.rng.randf() * TAU) * c.rng.randf_range(min_d, 90.0)
 		var rs: Array = gen.chunk_roads.get(gen.chunk_of(Vector2(p.x, p.z) + off), [])
 		if rs.is_empty():
 			continue
@@ -70,6 +71,8 @@ static func _place(c: Node3D, w: Dictionary, p: Vector3, min_d: float) -> void:
 		var r: Dictionary = gen.roads[k]
 		if r.len < 14 or r.bridge:
 			continue
+		if not gen.district((r.p0 + r.p1) / 2).zone in BUSY and c.rng.randf() < 0.6:
+			continue  # 주택가·공장가는 한산하게
 		var o: float = (r.rh + r.sw * 0.6) * (1 if c.rng.randf() < 0.5 else -1)
 		if r.kind == "alley":
 			o *= 0.3

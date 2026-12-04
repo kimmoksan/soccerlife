@@ -9,8 +9,8 @@
 | `scripts/city_gen.gd` | 정의 → 배치(노드 없음). **자유 선분 평면 그래프**: 물 다각형 → 큰길 꺾은선 → 랜드마크 자리 → 구역(노이즈 보로노이)마다 패턴(grid·organic·radial)·방향대로 작은 길 → 교차점마다 간선 쪼개기. 걷기 그래프(AStar3D) + 대중교통 그래프(페리), 방향 있는 부지(OBB), 언덕 높이, 비교 지표 `metrics()`, 지도 `debug_map()` |
 | `scripts/city.gd` | 본체: 길 기준 좌표(`pt`), 스트리밍, 실내 연결, 차·법규, 빠른 이동, 하늘. `CityScript.new().build(main)` 그대로 |
 | `scripts/city_far.gd` | 항상 로드: 지형(격자 메시 + 삼각형 충돌, 구역별 바닥색), 물 판, 운하, 다리·주탑·물가 난간, 길·인도·교차로 원판, 공원·광장, 건물 몸통·지붕·랜드마크, 선착장·트램 레일·지하철 입구, 배·트램 |
-| `scripts/city_chunk.gd` | 근처 청크: 차선·횡단보도, 창문·간판·글씨, 거리 소품·나무, 주차 차, 충돌, 오클루더 |
-| `scripts/city_life.gd` | 행인(시간대별 수, 횡단보도 건너기, 감독 알아보기), 페리·트램 왕복 |
+| `scripts/city_chunk.gd` | 근처 청크: 차선·횡단보도, 창문·간판·글씨, 거리 소품·나무, 골목 노점·내놓은 물건(구시가지·상가), 주차 차, 충돌, 오클루더 |
+| `scripts/city_life.gd` | 행인(최대 60명, 구시가지·상가에 몰림, 시간대별 수, 횡단보도 건너기, 감독 알아보기), 페리·트램 왕복 |
 | `scripts/city_draw.gd` | 모양 조각: 랜드마크(경기장·사원·바자르·성당·시청·탑), 거리 소품, 다리, 물가 난간 |
 | `scripts/city_batch.gd` | MultiMesh 버퍼 채우기 |
 | `scripts/traffic.gd` | NPC 교통: 차선 그래프, 신호등(교차로마다 위상 축), 교차로 양보, 행인 앞 정지, 시간대별 차량 수, 경기 날 혼잡 |
@@ -66,7 +66,7 @@
 | 로드 | 3.2초 (생성 1.86, 원경 0.98, 근처 17청크 0.16) | 1.9초 (생성 1.0, 원경 0.6, 근처 0.21) |
 | 청크 하나 최대 | 19ms | 16ms |
 | 원경 인스턴스 | 123,928 | 62,357 |
-| GPU FPS (창, 1280x720, 큰길 15m/s 30초) | 평균 637 · 하위 5% 480 · 드로우콜 최대 1,135 | 평균 626 · 하위 5% 540 · 드로우콜 최대 1,337 |
+| GPU FPS (창, 1280x720, 큰길 15m/s 30초) | 평균 434 · 하위 5% 285 · 드로우콜 최대 1,295 (구시가지 밀도 추가 후) | 평균 626 · 하위 5% 540 · 드로우콜 최대 1,337 |
 | 메모리 static / 비디오 | 318MB / 271MB | 273MB / 266MB |
 - 측정: `powershell -NoProfile -File tools/run_godot.ps1 --path . --position -10000,-10000 --resolution 1280x720 ++ --perf --city=이스탄불 --perf-out=결과.txt` (창은 화면 밖, 끝나면 스스로 종료). min FPS 는 로딩 직후 첫 프레임.
 - 생성 시간 대부분은 부지 배치(분리축 검사). shortcut: GDScript 라 이스탄불 1.9초, 더 줄이려면 부지 배치를 C#/GDExtension 으로.
@@ -90,4 +90,4 @@
 `powershell -NoProfile -File tools/run_godot.ps1 --path . --position -10000,-10000 --resolution 1280x720 ++ --capture --out=경로.png --city=이스탄불 --spawn=x,z --look=x,z --cam=거리,각도`
 - PowerShell 이 `--` 를 먹어서 사용자 인자 구분은 `++` 로 쓴다.
 - `--spawn` 은 가장 가까운 교차로로 붙고, `--cam` 을 주면 카메라 충돌을 끈다. `--at-ferry`: 첫 선착장에서 배가 막 떠나는 장면.
-- 찍은 것(`.godot/shots/`): `cmp_ist`/`cmp_man`(같은 위치·각도), `ist_meydan`(방사형 광장), `ist_bridge`(해협 다리·주탑), `ist_ferry`(선착장·배), `ist_alley`(구시가지 골목), `ist_bazaar`(바자르 돔), `ist_skyline`(사원 첨탑), `ist_slope`(언덕 길), `perf_gpu_ist.txt`/`perf_gpu_man.txt`
+- 찍은 것(`.godot/shots/`): `cmp_ist`/`cmp_man`(같은 위치·각도), `ist_meydan`(방사형 광장), `ist_bridge`(해협 다리·주탑), `ist_ferry`(선착장·배), `ist_alley`(구시가지 골목), `ist_bazaar`(바자르 돔), `ist_skyline`(사원 첨탑), `ist_slope`(언덕 길), `ist_street`(구시가지 3인칭, 노점·행인), `perf_gpu_ist.txt`/`perf_gpu_man.txt`
