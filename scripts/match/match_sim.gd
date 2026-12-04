@@ -1105,6 +1105,35 @@ func _on_ball(i: int) -> void:
 				best_tgt = aim
 				best_rcv = k
 				best_loft = loft
+	# 라인 뒤로 넘기기 (§8.4 공격 반응): 상대 라인이 높고 뒷공간이 넓으면, 라인 근처 동료와 수비의 경주
+	var line_u := offside_u[t]
+	if 105.0 - line_u > 18.0:
+		var skl := a_long[i]
+		for k in range(t * 11 + 1, t * 11 + 11):
+			var uk := to_u(t, pos[k])
+			if k == i or uk > line_u or uk < line_u - 12.0:
+				continue
+			var aim := to_world(t, minf(line_u + 9.0, 99.0), clampf(to_v(t, pos[k]), -25.0, 25.0))
+			var da := p.distance_to(aim)
+			if da < 20.0 or da > vrange + 15.0:
+				continue
+			var t_r := maxf(pos[k].distance_to(aim) / spd_max[k] + 0.3, da / 18.0)
+			var t_d := 99.0
+			for o in range((1 - t) * 11, (1 - t) * 11 + 11):
+				t_d = minf(t_d, pos[o].distance_to(aim) / spd_max[o])
+			var pc := clampf(0.5 + 0.35 * (t_d - t_r), 0.05, 0.9) * (0.75 + 0.2 * skl)
+			pc *= 1.0 - da * 0.006 * (1.0 - skl)
+			var prog := (to_u(t, aim) - cu) / 105.0
+			var up := (
+				pow(pc, alpha) * (_value(t, aim) + prog * direct + keepv) - (1.0 - pc) * loss_cost
+			)
+			up += prog * 0.03 * r[MatchTactics.RISK] + rng.randf() * temp
+			if up > best_u:
+				best_u = up
+				best_kind = 2
+				best_tgt = aim
+				best_rcv = k
+				best_loft = true
 	var hold := lerpf(0.45, 0.9, poss_ax) * (1.0 - 0.6 * press_now)
 	decide_at[i] = tick + int(hold * HZ)
 	match best_kind:
