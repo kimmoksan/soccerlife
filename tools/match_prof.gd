@@ -21,7 +21,7 @@ func _initialize() -> void:
 	var keys: Array = s.prof.keys()
 	keys.sort_custom(func(a, b): return s.prof[a] > s.prof[b])
 	for k in keys:
-		if k.begins_with("dec_") or k.begins_with("pdu_"):
+		if k.begins_with("dec_") or k.begins_with("pdu_") or k.begins_with("cal_") or k.begins_with("x"):
 			print("  %s %s" % [k, s.prof[k]])
 			continue
 		print("  %-12s %7.2fs  %5.1f%%" % [k, s.prof[k] / 1e6, 100.0 * s.prof[k] / tot])
