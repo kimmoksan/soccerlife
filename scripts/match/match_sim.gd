@@ -1096,6 +1096,9 @@ func _on_ball(i: int) -> void:
 		direct *= 1.5 + 1.5 * (1.0 - poss_ax)
 	var loss_cost := 0.06 * (1.0 - cu / 105.0) + 0.01
 	var keepv := 0.03 * poss_ax * calm  # 소유를 이어 가는 가치 (점유 철학일수록)
+	# 제친 상대 수 가치(패킹): 점유 팀은 안전만 보면 뒤로만 돌린다 → 라인을 넘기는 패스를 상대 1명당 가치로.
+	# 임시 결정: 1명당 0.006×(0.5+소유축) — 안전한 백패스(소유 가치 약 0.027)를 3~4명 넘기는 85% 패스가 이기는 수준
+	var pack_v := 0.006 * (0.5 + poss_ax)
 	var temp := 0.03 * (1.0 - a_decide[i]) + 0.004
 	var best_u := -1e9
 	var best_kind := 0  # 0 보유, 1 드리블, 2 패스, 3 슈팅
@@ -1180,8 +1183,10 @@ func _on_ball(i: int) -> void:
 			pc *= 1.0 - 0.3 * _map_pressure(t, aim)
 			pc = clampf(pc, 0.02, 0.98)
 			var prog := (to_u(t, aim) - cu) / 105.0
+			var byp := pack_v * _bypassed(t, cu, to_u(t, aim))
 			var up := (
-				pow(pc, alpha) * (_value(t, aim) + prog * direct + keepv) - (1.0 - pc) * loss_cost
+				pow(pc, alpha) * (_value(t, aim) + prog * direct + keepv + byp)
+				- (1.0 - pc) * loss_cost
 			)
 			up += prog * 0.03 * r[MatchTactics.RISK] + rng.randf() * temp
 			if debug:
@@ -1202,8 +1207,9 @@ func _on_ball(i: int) -> void:
 					var pc3: float = pc * lay[1]
 					var m: int = lay[0]
 					var prog3 := (to_u(t, pos[m]) - cu) / 105.0
+					var byp3 := pack_v * _bypassed(t, cu, to_u(t, pos[m]))
 					var u3 := (
-						pow(pc3, alpha) * (_value(t, pos[m]) + prog3 * direct + keepv)
+						pow(pc3, alpha) * (_value(t, pos[m]) + prog3 * direct + keepv + byp3)
 						- (1.0 - pc3) * loss_cost
 					)
 					u3 += prog3 * 0.03 * r[MatchTactics.RISK] + rng.randf() * temp
@@ -1423,6 +1429,18 @@ func _lay_off(i: int) -> bool:
 	_kick_pass(i, m, pos[m], false, _pressure(1 - team[i], pos[i], 2.5))
 	decide_at[i] = tick + int(0.5 * HZ)
 	return true
+
+
+## u0~u1 사이(팀 기준 앞쪽)에 있는 상대 필드 선수 수 = 그 패스가 제치는 상대
+func _bypassed(t: int, u0: float, u1: float) -> int:
+	if u1 <= u0 + 2.0:
+		return 0
+	var n := 0
+	for o in range((1 - t) * 11 + 1, (1 - t) * 11 + 11):
+		var uo := to_u(t, pos[o])
+		if uo > u0 and uo < u1:
+			n += 1
+	return n
 
 
 func _cal_drib(kept: bool) -> void:
