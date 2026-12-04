@@ -47,6 +47,15 @@ const SLOT_BIAS := {
 	"ST": [3, -8, -20, -2, 0, -55],
 }
 const ROLE_BONUS := [-6.0, 3.0, 6.0, 10.0]  # 역할 가중치 0(안 씀)·1·2·3
+## 외모 값 (stride LOOKS): 피부 톤 0~9 · 혈통(Names.HER_KEYS) · 얼굴형 0~15 · 눈색 0~5 · 머리색 0~7 ·
+## 헤어스타일 0~23(0 = 삭발/대머리) · 수염 0~7(0 없음 1 짧은 수염 2 콧수염 3 염소 4 짧은 턱수염 5 덥수룩 6 구레나룻 7 긴 수염) ·
+## 체격 0~4(마른·호리호리·보통·근육질·다부진). 임시 결정: 칸 수·의미는 Tripo 모델 만들 때 맞춘다.
+const LOOKS := 8
+enum Look { SKIN, HERITAGE, FACE, EYES, HAIR_COLOR, HAIR_STYLE, FACIAL_HAIR, BUILD }
+const BUILD_KG := [-8, -3, 0, 4, 8]
+const BUILD_STR := [-5.0, -2.0, 0.0, 4.0, 5.0]  # 근력 치우침
+const BUILD_AGI := [3.0, 2.0, 0.0, -1.0, -4.0]  # 민첩 치우침
+const BEARD_W := [24, 22, 5, 10, 15, 12, 5, 3]
 const HEIGHT_MEAN := [189, 187, 178, 178, 177, 177, 181, 179, 176, 175, 175, 183]
 ## 전력 = XI 평균 + 깊이(평균 약 0.8). 생성 목표를 그만큼 낮춰 전력 ≈ 원래 strength.
 const DEPTH_OFFSET := 0.8
@@ -58,7 +67,7 @@ var attrs := PackedByteArray()  # × 54 (0~100)
 var pos_skill := PackedByteArray()  # × 12
 var personality := PackedByteArray()  # × 6: 프로의식·야망·충성·멘탈 안정·자존심·리더십
 var hidden := PackedByteArray()  # × 4: 부상 내성·기복(높을수록 꾸준)·큰 경기·성숙 시기(0 조숙 1 보통 2 만숙)
-var looks := PackedByteArray()  # × 4: 피부 톤 0~5·머리색 0~5·헤어스타일 0~11·얼굴형 0~15
+var looks := PackedByteArray()  # × LOOKS (외모 시드 값, 3D 모델은 나중에 이 값으로)
 var potential := PackedByteArray()
 var age := PackedByteArray()
 var main_pos := PackedByteArray()
@@ -189,11 +198,9 @@ func _make(i: int, c: int, sq: int, p: int, t: float, a: int, nat: int) -> void:
 	main_pos[i] = p
 	age[i] = a
 	nation[i] = nat
-	nation2[i] = 255
-	if rng.randf() < 0.1:
-		nation2[i] = _second_nation(nat)
-	var langs: Array = Names.NATIONS[nat].lang
-	name_code[i] = Names.random_code(rng, langs[rng.randi() % langs.size()])
+	var her := Names.pick_heritage(rng, nat)
+	nation2[i] = _second_nation(nat, her)
+	name_code[i] = Names.random_code(rng, nat, her)
 	# 포지션 숙련
 	var base := i * NP
 	for q in NP:
@@ -215,21 +222,47 @@ func _make(i: int, c: int, sq: int, p: int, t: float, a: int, nat: int) -> void:
 	elif r > 0.92:
 		f = 2
 	foot[i] = f
-	var h: int = HEIGHT_MEAN[p] + roundi((rng.randf() + rng.randf() + rng.randf() - 1.5) * 9.0)
-	var wt := h - 105 + roundi(_tri() * 6.0)
-	height[i] = clampi(h, 160, 205)
-	weight[i] = clampi(wt, 55, 105)
-	var nd: Dictionary = Names.NATIONS[nat]
-	var skin: int = nd.skin
-	if rng.randf() < nd.mix:
-		skin = rng.randi_range(0, 5)
-	elif skin > 0 and skin < 5:
-		skin += rng.randi_range(-1, 1)
-	var lb := i * 4
-	looks[lb] = skin
-	looks[lb + 1] = _hair_color(skin, a)
-	looks[lb + 2] = rng.randi_range(0, 11)
-	looks[lb + 3] = rng.randi_range(0, 15)
+	var hd: Dictionary = Names.HERITAGES[Names.HER_KEYS[her]]
+	var build := _pick(
+		(
+			[8, 17, 30, 28, 17]
+			if p in [Pos.GK, Pos.CB, Pos.ST]
+			else (
+				[22, 32, 28, 13, 5]
+				if p in [Pos.W_L, Pos.W_R, Pos.AM, Pos.FB_L, Pos.FB_R]
+				else [15, 25, 30, 20, 10]
+			)
+		)
+	)
+	var h: int = (
+		HEIGHT_MEAN[p] + hd.h + roundi((rng.randf() + rng.randf() + rng.randf() - 1.5) * 12.0)
+	)
+	h = clampi(h, 160, 205)
+	var wt := clampi(h - 105 + BUILD_KG[build] + roundi(_tri() * 3.0), 55, 110)
+	height[i] = h
+	weight[i] = wt
+	var lb := i * LOOKS
+	looks[lb + Look.SKIN] = rng.randi_range(hd.skin[0], hd.skin[1])
+	looks[lb + Look.HERITAGE] = her
+	looks[lb + Look.FACE] = rng.randi_range(0, 15)
+	looks[lb + Look.EYES] = _pick(hd.eyes)
+	var hc := _pick(hd.hair)
+	if a >= 33 and rng.randf() < 0.3:
+		hc = 6  # 회색
+	elif rng.randf() < 0.03:
+		hc = 7  # 염색
+	looks[lb + Look.HAIR_COLOR] = hc
+	var style := rng.randi_range(1, 23)
+	if rng.randf() < (0.06 + maxf(0, a - 28) * 0.03):
+		style = 0
+	looks[lb + Look.HAIR_STYLE] = style
+	var beard := _pick(BEARD_W)
+	if a < 19:
+		beard = 0 if rng.randf() < 0.7 else 1
+	elif her == Names.HER_KEYS.find("east_asia") and rng.randf() < 0.5:
+		beard = 0
+	looks[lb + Look.FACIAL_HAIR] = beard
+	looks[lb + Look.BUILD] = build
 	# 능력치: 포지션 치우침 + 주 역할 보너스 + 나이 + 노이즈 → 목표 OVR로 이동
 	var bias: Array = SLOT_BIAS[Defs.POS_SLOT[p]]
 	var roles: PackedInt32Array = _pos_roles[p]
@@ -245,6 +278,8 @@ func _make(i: int, c: int, sq: int, p: int, t: float, a: int, nat: int) -> void:
 		elif k >= 36 and k <= 38:  # 가속·최고 속도·민첩: 28세부터 하락
 			v -= maxf(0, a - 28) * 1.8
 		attrs[ab + k] = clampi(roundi(v), 1, 99)
+	attrs[ab + 40] = clampi(attrs[ab + 40] + roundi(BUILD_STR[build]), 1, 99)  # 근력
+	attrs[ab + 38] = clampi(attrs[ab + 38] + roundi(BUILD_AGI[build]), 1, 99)  # 민첩
 	attrs[ab + 11] = clampi(roundi(t - 18 + _tri() * 20.0 + (25 if f == 2 else 0)), 1, 99)
 	attrs[ab + Defs.PHYSIQUE] = clampi(roundi(50 + (h - 181) * 1.8 + (wt - 76) * 1.2), 1, 99)
 	for _pass in 3:
@@ -305,19 +340,34 @@ func _world_nation() -> int:
 	return mini(_world_cum.bsearch(x, false), _world_cum.size() - 1)
 
 
-## 이중 국적: 세계 나라 선수는 70% 리그 나라와 조합(이민 2세), 아니면 세계 나라
-func _second_nation(nat: int) -> int:
-	var n := (rng.randi() % 8) if nat >= 8 and rng.randf() < 0.7 else _world_nation()
+## 이중 국적: 이민 배경은 40%가 혈통 나라(그 혈통이 50% 이상인 나라), 혼혈 25%, 주류 혈통 4%
+func _second_nation(nat: int, her: int) -> int:
+	var native := Names.is_native(nat, her)
+	var p := 0.04 if native else (0.25 if Names.HER_KEYS[her] == "mixed" else 0.4)
+	if rng.randf() >= p:
+		return 255
+	var n := _world_nation()
+	if not native:
+		var origin := []
+		for k in Names.NATIONS.size():
+			if k != nat and Names.NATIONS[k].her.get(Names.HER_KEYS[her], 0) >= 50:
+				origin.append(k)
+		if not origin.is_empty():
+			n = origin[rng.randi() % origin.size()]
 	return 255 if n == nat else n
 
 
-func _hair_color(skin: int, a: int) -> int:
-	if a >= 34 and rng.randf() < 0.3:
-		return 5  # 회색
-	var r := rng.randf()
-	if skin >= 2:
-		return 0 if r < 0.8 else 1
-	return 0 if r < 0.2 else (1 if r < 0.55 else (2 if r < 0.8 else (3 if r < 0.95 else 4)))
+## 비중 배열에서 인덱스 하나
+func _pick(w: Array) -> int:
+	var total := 0.0
+	for x in w:
+		total += x
+	var r := rng.randf() * total
+	for k in w.size():
+		r -= w[k]
+		if r < 0.0:
+			return k
+	return w.size() - 1
 
 
 func _resize(n: int) -> void:
@@ -325,7 +375,7 @@ func _resize(n: int) -> void:
 	pos_skill.resize(n * NP)
 	personality.resize(n * 6)
 	hidden.resize(n * 4)
-	looks.resize(n * 4)
+	looks.resize(n * LOOKS)
 	# 묶음 배열은 값 타입이라 배열에 담아 돌리면 사본만 바뀐다 → 하나씩
 	potential.resize(n)
 	age.resize(n)

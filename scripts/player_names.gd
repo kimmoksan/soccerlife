@@ -4,49 +4,164 @@ extends RefCounted
 ## 혹시 겹치는 조합은 BLOCKLIST로 막는다(같으면 다시 뽑음). 흔한 이름만 겹치는 건 괜찮다.
 
 ## 국적: 앞 8개는 world_db.COUNTRIES와 같은 순서(리그 나라). w = 세계 30% 몫에서 뽑힐 비중,
-## skin = 피부 톤 기본(0 밝음~5 어두움), mix = 다른 톤이 섞일 확률.
+## her = 혈통(외모·이름 배경) 비중. 국적과 외모·이름이 한 틀로 묶이지 않게 이민 배경을 섞는다(임시 결정: 비율은 대략적인 인상값).
 const NATIONS := [
-	{"name": "잉글랜드", "lang": ["en"], "w": 0, "skin": 0, "mix": 0.25},
-	{"name": "스페인", "lang": ["es"], "w": 0, "skin": 1, "mix": 0.1},
-	{"name": "독일", "lang": ["de"], "w": 0, "skin": 0, "mix": 0.15},
-	{"name": "이탈리아", "lang": ["it"], "w": 0, "skin": 1, "mix": 0.08},
-	{"name": "프랑스", "lang": ["fr"], "w": 0, "skin": 1, "mix": 0.4},
-	{"name": "터키", "lang": ["tr"], "w": 0, "skin": 2, "mix": 0.05},
-	{"name": "포르투갈", "lang": ["pt"], "w": 0, "skin": 1, "mix": 0.2},
-	{"name": "네덜란드", "lang": ["nl"], "w": 0, "skin": 0, "mix": 0.3},
-	{"name": "스코틀랜드", "lang": ["en"], "w": 3, "skin": 0, "mix": 0.05},
-	{"name": "웨일스", "lang": ["en"], "w": 2, "skin": 0, "mix": 0.05},
-	{"name": "아일랜드", "lang": ["en"], "w": 3, "skin": 0, "mix": 0.05},
-	{"name": "미국", "lang": ["en", "es"], "w": 3, "skin": 0, "mix": 0.4},
-	{"name": "호주", "lang": ["en"], "w": 2, "skin": 0, "mix": 0.15},
-	{"name": "벨기에", "lang": ["fr", "nl"], "w": 5, "skin": 0, "mix": 0.3},
-	{"name": "스위스", "lang": ["de", "fr"], "w": 4, "skin": 0, "mix": 0.2},
-	{"name": "오스트리아", "lang": ["de"], "w": 4, "skin": 0, "mix": 0.1},
-	{"name": "덴마크", "lang": ["nordic"], "w": 4, "skin": 0, "mix": 0.05},
-	{"name": "스웨덴", "lang": ["nordic"], "w": 4, "skin": 0, "mix": 0.15},
-	{"name": "노르웨이", "lang": ["nordic"], "w": 3, "skin": 0, "mix": 0.08},
-	{"name": "폴란드", "lang": ["pl"], "w": 4, "skin": 0, "mix": 0.02},
-	{"name": "체코", "lang": ["pl"], "w": 3, "skin": 0, "mix": 0.02},
-	{"name": "크로아티아", "lang": ["slav_s"], "w": 4, "skin": 0, "mix": 0.02},
-	{"name": "세르비아", "lang": ["slav_s"], "w": 4, "skin": 0, "mix": 0.02},
-	{"name": "우크라이나", "lang": ["slav_e"], "w": 3, "skin": 0, "mix": 0.02},
-	{"name": "그리스", "lang": ["gr"], "w": 3, "skin": 1, "mix": 0.03},
-	{"name": "브라질", "lang": ["pt"], "w": 9, "skin": 2, "mix": 0.6},
-	{"name": "아르헨티나", "lang": ["es"], "w": 7, "skin": 1, "mix": 0.1},
-	{"name": "우루과이", "lang": ["es"], "w": 4, "skin": 1, "mix": 0.1},
-	{"name": "콜롬비아", "lang": ["es"], "w": 4, "skin": 2, "mix": 0.4},
-	{"name": "멕시코", "lang": ["es"], "w": 3, "skin": 2, "mix": 0.2},
-	{"name": "칠레", "lang": ["es"], "w": 2, "skin": 1, "mix": 0.1},
-	{"name": "나이지리아", "lang": ["waf"], "w": 5, "skin": 5, "mix": 0.0},
-	{"name": "가나", "lang": ["waf"], "w": 4, "skin": 5, "mix": 0.0},
-	{"name": "세네갈", "lang": ["waf"], "w": 5, "skin": 5, "mix": 0.0},
-	{"name": "코트디부아르", "lang": ["waf"], "w": 4, "skin": 5, "mix": 0.0},
-	{"name": "카메룬", "lang": ["waf"], "w": 3, "skin": 5, "mix": 0.0},
-	{"name": "모로코", "lang": ["arab"], "w": 5, "skin": 2, "mix": 0.05},
-	{"name": "알제리", "lang": ["arab"], "w": 4, "skin": 2, "mix": 0.05},
-	{"name": "이집트", "lang": ["arab"], "w": 2, "skin": 3, "mix": 0.05},
-	{"name": "일본", "lang": ["jp"], "w": 3, "skin": 1, "mix": 0.0},
-	{"name": "대한민국", "lang": ["kr"], "w": 2, "skin": 1, "mix": 0.0},
+	{
+		"name": "잉글랜드",
+		"lang": ["en"],
+		"w": 0,
+		"her":
+		{
+			"euro_n": 70,
+			"waf": 10,
+			"south_asia": 6,
+			"mixed": 8,
+			"euro_e": 3,
+			"maghreb": 1,
+			"latin": 1,
+			"east_asia": 1
+		}
+	},
+	{
+		"name": "스페인",
+		"lang": ["es"],
+		"w": 0,
+		"her": {"euro_s": 80, "latin": 7, "maghreb": 5, "waf": 4, "mixed": 4}
+	},
+	{
+		"name": "독일",
+		"lang": ["de"],
+		"w": 0,
+		"her": {"euro_n": 72, "turkic": 10, "euro_e": 6, "waf": 5, "mixed": 5, "maghreb": 2}
+	},
+	{
+		"name": "이탈리아",
+		"lang": ["it"],
+		"w": 0,
+		"her": {"euro_s": 85, "waf": 6, "maghreb": 3, "euro_e": 3, "mixed": 3}
+	},
+	{
+		"name": "프랑스",
+		"lang": ["fr"],
+		"w": 0,
+		"her": {"euro_s": 30, "euro_n": 25, "waf": 20, "maghreb": 15, "mixed": 10}
+	},
+	{
+		"name": "터키",
+		"lang": ["tr"],
+		"w": 0,
+		"her": {"turkic": 92, "euro_e": 3, "maghreb": 2, "mixed": 3}
+	},
+	{
+		"name": "포르투갈",
+		"lang": ["pt"],
+		"w": 0,
+		"her": {"euro_s": 78, "waf": 12, "latin": 5, "mixed": 5}
+	},
+	{
+		"name": "네덜란드",
+		"lang": ["nl"],
+		"w": 0,
+		"her": {"euro_n": 66, "waf": 9, "maghreb": 8, "turkic": 4, "mixed": 10, "east_asia": 3}
+	},
+	{
+		"name": "스코틀랜드",
+		"lang": ["en"],
+		"w": 3,
+		"her": {"euro_n": 93, "mixed": 4, "waf": 2, "south_asia": 1}
+	},
+	{"name": "웨일스", "lang": ["en"], "w": 2, "her": {"euro_n": 93, "mixed": 4, "waf": 3}},
+	{"name": "아일랜드", "lang": ["en"], "w": 3, "her": {"euro_n": 93, "mixed": 4, "waf": 3}},
+	{
+		"name": "미국",
+		"lang": ["en", "es"],
+		"w": 3,
+		"her": {"euro_n": 48, "latin": 20, "waf": 15, "mixed": 10, "east_asia": 5, "south_asia": 2}
+	},
+	{
+		"name": "호주",
+		"lang": ["en"],
+		"w": 2,
+		"her": {"euro_n": 68, "east_asia": 8, "euro_s": 8, "mixed": 8, "south_asia": 6, "euro_e": 2}
+	},
+	{
+		"name": "벨기에",
+		"lang": ["fr", "nl"],
+		"w": 5,
+		"her": {"euro_n": 58, "waf": 15, "maghreb": 12, "mixed": 10, "euro_s": 5}
+	},
+	{
+		"name": "스위스",
+		"lang": ["de", "fr"],
+		"w": 4,
+		"her": {"euro_n": 68, "euro_e": 12, "waf": 8, "mixed": 6, "euro_s": 6}
+	},
+	{
+		"name": "오스트리아",
+		"lang": ["de"],
+		"w": 4,
+		"her": {"euro_n": 73, "euro_e": 12, "turkic": 7, "waf": 4, "mixed": 4}
+	},
+	{
+		"name": "덴마크",
+		"lang": ["nordic"],
+		"w": 4,
+		"her": {"euro_n": 85, "waf": 5, "maghreb": 4, "mixed": 6}
+	},
+	{
+		"name": "스웨덴",
+		"lang": ["nordic"],
+		"w": 4,
+		"her": {"euro_n": 76, "waf": 8, "euro_e": 5, "maghreb": 4, "mixed": 7}
+	},
+	{
+		"name": "노르웨이",
+		"lang": ["nordic"],
+		"w": 3,
+		"her": {"euro_n": 85, "waf": 6, "south_asia": 3, "mixed": 6}
+	},
+	{"name": "폴란드", "lang": ["pl"], "w": 4, "her": {"euro_e": 95, "mixed": 3, "waf": 2}},
+	{"name": "체코", "lang": ["pl"], "w": 3, "her": {"euro_e": 95, "mixed": 3, "waf": 2}},
+	{"name": "크로아티아", "lang": ["slav_s"], "w": 4, "her": {"euro_e": 97, "mixed": 3}},
+	{"name": "세르비아", "lang": ["slav_s"], "w": 4, "her": {"euro_e": 97, "mixed": 3}},
+	{"name": "우크라이나", "lang": ["slav_e"], "w": 3, "her": {"euro_e": 97, "mixed": 3}},
+	{
+		"name": "그리스",
+		"lang": ["gr"],
+		"w": 3,
+		"her": {"euro_s": 90, "euro_e": 4, "waf": 3, "mixed": 3}
+	},
+	{
+		"name": "브라질",
+		"lang": ["pt"],
+		"w": 9,
+		"her": {"latin": 40, "waf": 25, "euro_s": 20, "mixed": 15}
+	},
+	{"name": "아르헨티나", "lang": ["es"], "w": 7, "her": {"euro_s": 55, "latin": 40, "mixed": 5}},
+	{
+		"name": "우루과이",
+		"lang": ["es"],
+		"w": 4,
+		"her": {"euro_s": 60, "latin": 30, "waf": 5, "mixed": 5}
+	},
+	{
+		"name": "콜롬비아",
+		"lang": ["es"],
+		"w": 4,
+		"her": {"latin": 60, "waf": 20, "euro_s": 10, "mixed": 10}
+	},
+	{"name": "멕시코", "lang": ["es"], "w": 3, "her": {"latin": 80, "euro_s": 15, "mixed": 5}},
+	{"name": "칠레", "lang": ["es"], "w": 2, "her": {"latin": 60, "euro_s": 35, "mixed": 5}},
+	{"name": "나이지리아", "lang": ["waf"], "w": 5, "her": {"waf": 97, "mixed": 3}},
+	{"name": "가나", "lang": ["waf"], "w": 4, "her": {"waf": 97, "mixed": 3}},
+	{"name": "세네갈", "lang": ["waf"], "w": 5, "her": {"waf": 96, "maghreb": 1, "mixed": 3}},
+	{"name": "코트디부아르", "lang": ["waf"], "w": 4, "her": {"waf": 96, "maghreb": 1, "mixed": 3}},
+	{"name": "카메룬", "lang": ["waf"], "w": 3, "her": {"waf": 97, "mixed": 3}},
+	{"name": "모로코", "lang": ["arab"], "w": 5, "her": {"maghreb": 95, "mixed": 5}},
+	{"name": "알제리", "lang": ["arab"], "w": 4, "her": {"maghreb": 95, "mixed": 5}},
+	{"name": "이집트", "lang": ["arab"], "w": 2, "her": {"maghreb": 97, "mixed": 3}},
+	{"name": "일본", "lang": ["jp"], "w": 3, "her": {"east_asia": 96, "mixed": 4}},
+	{"name": "대한민국", "lang": ["kr"], "w": 2, "her": {"east_asia": 98, "mixed": 2}},
 ]
 
 ## 언어권별 [이름들, 성 앞 조각, 성 뒤 조각]. 순서: 이름 성, family_first면 성 이름.
@@ -536,6 +651,14 @@ const LANGS := {
 		"suf": [""],
 		"family_first": "",
 	},
+	"sas":
+	{
+		"first":
+		["아르준", "라훌", "하미드", "이므란", "비크람", "자인", "수닐", "아미르", "라비", "데브", "니킬", "카란", "파르한", "사미르"],
+		"pre":
+		["파텔", "샤르마", "싱", "칸", "초드리", "메타", "데사이", "라오", "바트", "나이르", "말리크", "후사인", "길", "산두"],
+		"suf": [""],
+	},
 }
 const LANG_KEYS := [
 	"en",
@@ -554,7 +677,107 @@ const LANG_KEYS := [
 	"waf",
 	"arab",
 	"jp",
-	"kr"
+	"kr",
+	"sas"
+]
+
+## 혈통(외모·이름 배경). skin = 피부 톤 범위(0 밝음~9 어두움), hair·eyes = 색 비중,
+## h = 키 보정(cm), langs = 이민 배경일 때 쓰는 이름 언어권(mixed는 나라 혈통에서 고름).
+## 머리색 0 검정 1 짙은 갈색 2 갈색 3 밝은 갈색 4 금발 5 빨강 (6 회색·7 염색은 나이·무작위)
+## 눈색 0 짙은 갈색 1 갈색 2 헤이즐 3 초록 4 파랑 5 회색
+const HERITAGES := {
+	"euro_n":
+	{
+		"skin": [0, 2],
+		"hair": [5, 20, 25, 20, 22, 8],
+		"eyes": [5, 20, 15, 15, 35, 10],
+		"h": 2,
+		"langs": ["en", "de", "nl", "nordic"]
+	},
+	"euro_s":
+	{
+		"skin": [1, 3],
+		"hair": [30, 40, 20, 6, 3, 1],
+		"eyes": [25, 40, 20, 8, 6, 1],
+		"h": 0,
+		"langs": ["it", "es", "pt", "gr"]
+	},
+	"euro_e":
+	{
+		"skin": [0, 2],
+		"hair": [8, 30, 30, 17, 12, 3],
+		"eyes": [10, 25, 15, 15, 25, 10],
+		"h": 2,
+		"langs": ["pl", "slav_s", "slav_e"]
+	},
+	"latin":
+	{
+		"skin": [2, 5],
+		"hair": [55, 35, 8, 2, 0, 0],
+		"eyes": [55, 35, 8, 2, 0, 0],
+		"h": -2,
+		"langs": ["es", "pt"]
+	},
+	"waf":
+	{
+		"skin": [6, 9],
+		"hair": [95, 5, 0, 0, 0, 0],
+		"eyes": [85, 15, 0, 0, 0, 0],
+		"h": 1,
+		"langs": ["waf"]
+	},
+	"maghreb":
+	{
+		"skin": [3, 5],
+		"hair": [65, 30, 5, 0, 0, 0],
+		"eyes": [50, 35, 10, 4, 1, 0],
+		"h": 0,
+		"langs": ["arab"]
+	},
+	"east_asia":
+	{
+		"skin": [1, 3],
+		"hair": [90, 10, 0, 0, 0, 0],
+		"eyes": [80, 20, 0, 0, 0, 0],
+		"h": -3,
+		"langs": ["jp", "kr"]
+	},
+	"turkic":
+	{
+		"skin": [2, 4],
+		"hair": [55, 35, 8, 2, 0, 0],
+		"eyes": [45, 35, 12, 6, 2, 0],
+		"h": 0,
+		"langs": ["tr"]
+	},
+	"south_asia":
+	{
+		"skin": [4, 7],
+		"hair": [90, 10, 0, 0, 0, 0],
+		"eyes": [80, 20, 0, 0, 0, 0],
+		"h": -2,
+		"langs": ["sas"]
+	},
+	"mixed":
+	{
+		"skin": [2, 7],
+		"hair": [50, 35, 10, 3, 2, 0],
+		"eyes": [40, 35, 15, 5, 4, 1],
+		"h": 0,
+		"langs": []
+	},
+}
+const HER_KEYS := [
+	"euro_n",
+	"euro_s",
+	"euro_e",
+	"latin",
+	"waf",
+	"maghreb",
+	"east_asia",
+	"turkic",
+	"south_asia",
+	"mixed"
 ]
 
 ## 실존 유명 선수와 같은 이름(이 생성기로 나올 수 있는 조합 위주). 같으면 다시 뽑는다.
@@ -578,30 +801,78 @@ const BLOCKLIST := {
 }
 
 
-## 이름 코드: lang(5비트) | first(8) | pre(8) | suf(8) → int32 하나
-static func pack(lang: int, first: int, pre: int, suf: int) -> int:
-	return lang << 24 | first << 16 | pre << 8 | suf
+## 이름 코드: 이름 언어(5비트) | 성 언어(5) | 이름(6) | 성 앞(6) | 성 뒤(6) → int32 하나.
+## 이름과 성의 언어가 다를 수 있다(이민 배경: 프랑스 국적 + 서아프리카 이름 등).
+static func pack(lang_f: int, lang_l: int, first: int, pre: int, suf: int) -> int:
+	return lang_f << 23 | lang_l << 18 | first << 12 | pre << 6 | suf
 
 
 static func build(code: int) -> String:
-	var lang: Dictionary = LANGS[LANG_KEYS[code >> 24 & 31]]
-	var first: String = lang.first[code >> 16 & 255]
-	var last: String = lang.pre[code >> 8 & 255] + lang.suf[code & 255]
-	if lang.has("family_first"):
-		return last + lang.family_first + first
+	var lf := code >> 23 & 31
+	var ll := code >> 18 & 31
+	var first: String = LANGS[LANG_KEYS[lf]].first[code >> 12 & 63]
+	var sur: Dictionary = LANGS[LANG_KEYS[ll]]
+	var last: String = sur.pre[code >> 6 & 63] + sur.suf[code & 63]
+	if lf == ll and sur.has("family_first"):
+		return last + sur.family_first + first
 	return first + " " + last
 
 
-static func random_code(rng: RandomNumberGenerator, lang_key: String) -> int:
-	var li := LANG_KEYS.find(lang_key)
-	var lang: Dictionary = LANGS[lang_key]
+## 혈통 뽑기 (나라 her 비중)
+static func pick_heritage(rng: RandomNumberGenerator, nat: int) -> int:
+	var her: Dictionary = NATIONS[nat].her
+	var total := 0.0
+	for k in her:
+		total += her[k]
+	var x := rng.randf() * total
+	for k in her:
+		x -= her[k]
+		if x <= 0.0:
+			return HER_KEYS.find(k)
+	return HER_KEYS.find(her.keys()[0])
+
+
+## 그 나라 주류 혈통인가 (비중 25 이상) → 나라 이름 언어를 그대로 씀
+static func is_native(nat: int, her_i: int) -> bool:
+	return NATIONS[nat].her.get(HER_KEYS[her_i], 0) >= 25
+
+
+## 이름: 주류 혈통은 나라 언어, 이민 배경은 혈통 언어(이름 60%·성 75%)와 나라 언어를 섞고,
+## 혼혈(mixed)은 한쪽은 나라 언어, 한쪽은 그 나라의 다른 혈통 언어.
+static func random_code(rng: RandomNumberGenerator, nat: int, her_i: int) -> int:
+	var nl: Array = NATIONS[nat].lang
+	var native: String = nl[rng.randi() % nl.size()]
+	var lf := native
+	var ll := native
+	if not is_native(nat, her_i):
+		var hl: Array = HERITAGES[HER_KEYS[her_i]].langs
+		if hl.is_empty():  # mixed: 나라 안 다른 혈통이나 세계 아무 언어권
+			var keys: Array = NATIONS[nat].her.keys()
+			var other: Array = HERITAGES[keys[rng.randi() % keys.size()]].langs
+			var ol: String = (
+				other[rng.randi() % other.size()]
+				if not other.is_empty()
+				else LANG_KEYS[rng.randi() % LANG_KEYS.size()]
+			)
+			if rng.randf() < 0.5:
+				lf = ol
+			else:
+				ll = ol
+		else:
+			var h: String = hl[rng.randi() % hl.size()]
+			lf = h if rng.randf() < 0.6 else native
+			ll = h if rng.randf() < 0.75 else native
+	var fi := LANG_KEYS.find(lf)
+	var li := LANG_KEYS.find(ll)
+	var sur: Dictionary = LANGS[ll]
 	for _try in 8:
 		var code := pack(
+			fi,
 			li,
-			rng.randi() % lang.first.size(),
-			rng.randi() % lang.pre.size(),
-			rng.randi() % lang.suf.size()
+			rng.randi() % LANGS[lf].first.size(),
+			rng.randi() % sur.pre.size(),
+			rng.randi() % sur.suf.size()
 		)
 		if not BLOCKLIST.has(build(code)):
 			return code
-	return pack(li, 0, 0, 0)
+	return pack(fi, li, 0, 0, 0)
