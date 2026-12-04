@@ -470,9 +470,10 @@ func _end_season() -> Array:
 				msgs.append("2부로 강등됐다.")
 			elif club in d2.slice(0, 2):
 				msgs.append("1부로 승격했다!")
-	# 3) 전력 변화 (가볍게). shortcut: 선수 이적·성장 시스템이 생기면 교체
+	# 3) 전력 변화: 선수 나이·성장·은퇴·영입(player_db) → 선수에서 전력 다시 계산
+	world.players.advance_season()
 	for c in world.clubs:
-		c.strength = clampi(c.strength + rng.randi_range(-2, 2), 40, 90)
+		c.strength = roundi(world.players.club_strength[c.id])
 
 	season_no += 1
 	season_start = day

@@ -36,6 +36,7 @@
 - 게임 안 F3: FPS·프레임타임 (godot-debug-menu). 사용 중인 오픈소스는 `docs/THIRD_PARTY.md`
 - Godot **4.7** 설치 후 이 폴더를 열고 F5
 - 테스트: `powershell -NoProfile -File tools/run_godot.ps1 --headless --path . --script res://tests/test_career.gd` → `career tests: OK`, `test_city.gd` → `city tests: OK`
+- 선수 테스트: `test_players.gd` → `players tests: OK` (결정성·인원·범위·전력 분포·이름/국적·시즌 넘김·시간/메모리)
 - 경기 테스트: `test_match.gd` → `match tests: OK` (결정성·골·스로인·오프사이드·90분 성능 상한)
 - 실험실: `powershell -NoProfile -File tools/run_godot.ps1 --headless --path . --script res://tools/match_lab.gd ++ --seeds=6 --situation=full|corner|goal_kick` → `user://match_lab.json/.csv`
 - 경기 관전 캡처: `powershell -NoProfile -File tools/run_godot.ps1 --path . --position -10000,-10000 res://scenes/match_view.tscn ++ --skip=120 --capture --out=경로.png` (키 1 영향 맵 / 2 목표 / 3 패스 후보)
@@ -72,7 +73,7 @@
 ## 다음 할 일
 1. ~~`PLAYERS.md` 확정 → `TACTICS.md` 역할 가중치~~ ✅ 완료 (역할 69개 weights, 철학 12개·4축, 쉬운 프리셋 8개)
 2. ~~화폐 표시 설정~~ ✅ 코드 완료: `Career.won()`이 `user://settings.cfg`의 €/원/£를 따름 (`Career.set_currency("EUR")`, 고정 환율). 설정 화면 UI는 아직 없음
-3. 선수 데이터 구현 (`player_db.gd`, 약 7,000명) → 팀 전력을 선수에서 계산
+3. ~~선수 데이터 구현 → 팀 전력을 선수에서 계산~~ ✅ 1단계: `player_db.gd`(약 6,800명, 결정적 생성 0.4초·배열 0.75MB), `player_roles.gd`(능력치 54·역할 69 weights), `player_names.gd`(41개국 가상 이름). world_db가 선수에서 strength 계산, 시즌 말은 `advance_season`(성장·노화·은퇴·유스·가상 영입). 다음: 피로·부상·계약·이적(PLAYERS §5·§7), 경기 시뮬에 능력치 연결
 4. 경기 3D 시뮬: 1단계+v0.5 중간본 완료, 위 '진행 중' 참고
 5. 도시: 길 자유 선분 그래프 완료 → 다른 도시 손 정의 · 부지 배치 속도 (`docs/CITY.md`)
 6. 인생 시뮬(소비·평판·스트레스), 감독 생성 화면
