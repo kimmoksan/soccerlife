@@ -195,6 +195,10 @@ static func report(s: MatchSim) -> Dictionary:
 		p.reaction_latency = snappedf(s.latency_sum[t] / maxf(s.latency_n[t], 1), 0.001)
 		p.interceptions = st.interceptions[t]
 		p.tackles = st.tackles[t]
+		var en := 0.0
+		for i in range(t * 11 + 1, t * 11 + 11):
+			en += s.energy[i]
+		p.stamina_end = snappedf(en / 10.0, 0.001)  # 필드 선수 평균 남은 체력
 		p.long_ball_ratio = snappedf(st.long_passes[t] / maxf(st.passes[t], 1), 0.001)
 		var ns := {}
 		for k in NONSENSE:

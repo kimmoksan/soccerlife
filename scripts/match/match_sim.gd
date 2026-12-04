@@ -103,6 +103,9 @@ var tackle_cd := PackedInt32Array()
 var decide_at := PackedInt32Array()
 var search_n := PackedInt32Array()
 var search_off := PackedVector2Array()
+var energy := PackedFloat32Array()  # 체력 0~1 (뛰는 만큼 줄고 걸을 때 조금 회복)
+var drain_k := PackedFloat32Array()
+var hi_load := PackedFloat32Array()  # 누적 고강도 부하 Σ(속도-3)²·dt (체력 보정·지표용)
 var run_until := PackedInt32Array()  # 주고 달리기 끝나는 틱
 var run_tgt := PackedVector2Array()
 
@@ -247,6 +250,10 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		arr.resize(N)
 	search_off.resize(N)
 	run_until.resize(N)
+	energy.resize(N)
+	energy.fill(1.0)
+	drain_k.resize(N)
+	hi_load.resize(N)
 	run_tgt.resize(N)
 	for arr in [touch_cd, tackle_cd, decide_at, search_n]:
 		arr.resize(N)
@@ -355,6 +362,8 @@ func _derive(i: int) -> void:
 	a_scan[i] = _a(i, "anticipation") * 0.6 + _a(i, "concentration") * 0.4
 	a_mark[i] = _a(i, "marking")
 	a_offb[i] = _a(i, "off_ball")
+	# 평균 팀 고강도 부하 약 1만 → 90분에 체력 약 0.4~0.6 소모. shortcut: 실측 활동량 표로 다시 맞춘다
+	drain_k[i] = 0.000045 * lerpf(1.3, 0.7, _a(i, "stamina"))
 
 
 ## 백라인·라인 리더·추적 한계선·트랩 (§8.3-A·B)
@@ -1433,7 +1442,18 @@ func _body() -> void:
 		var p := pos[i]
 		var v := vel[i]
 		var to := tgt[i] - p
-		var cap := spd_max[i] * urg[i]
+		# 체력: 3m/s 넘는 달리기는 (속도-3)²에 비례해 소모, 2.5m/s 아래면 조금 회복
+		var sp := v.length()
+		var e := energy[i]
+		if sp > 3.0:
+			var ld := (sp - 3.0) * (sp - 3.0) * DT
+			hi_load[i] += ld
+			e -= drain_k[i] * ld
+		elif sp < 2.5:
+			e += 0.00002 * DT
+		e = clampf(e, 0.0, 1.0)
+		energy[i] = e
+		var cap := spd_max[i] * urg[i] * (0.8 + 0.2 * e)
 		if owner == i:
 			cap *= 0.72 + 0.18 * a_drib[i]
 		var want := to * 1.6
@@ -1441,7 +1461,7 @@ func _body() -> void:
 		if wl > cap * cap:
 			want *= cap / sqrt(wl)
 		var dv := want - v
-		var amax := acc_max[i] * DT
+		var amax := acc_max[i] * DT * (0.75 + 0.25 * e)
 		var dl := dv.length_squared()
 		if dl > amax * amax:
 			dv *= amax / sqrt(dl)
