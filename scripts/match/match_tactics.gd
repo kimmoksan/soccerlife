@@ -2,7 +2,8 @@ class_name MatchTactics
 extends RefCounted
 ## 경기 시뮬용 전술 데이터 (TACTICS.md §1.11 프리셋 · §3.1 슬롯 · §3.3 역할 일부).
 ## 팀 기준 좌표: du = 수비 라인에서 앞으로(m), v = 왼쪽(+)/오른쪽(−) (m).
-## shortcut: 역할 69개 중 프리셋에 쓰는 약 35개만, 파라미터 9개만. 3단계(데이터 모델 전체)에서 RoleDef JSON으로 교체.
+## 역할 69개(scripts/player_roles.gd)의 능력치 가중치에서 성향(RUN·PRESS·RISK·DRIB·SHOOT)을 계산한다.
+## 위치값(DU·DV_IN·STAY·FREE)은 아래 ROLES 표(38개)에서, 없는 역할은 같은 포지션 평균.
 
 ## 역할 파라미터 순서
 enum { DU, DV_IN, RUN, STAY, PRESS, FREE, RISK, DRIB, SHOOT }
@@ -68,6 +69,19 @@ const FORMATIONS := {
 	],
 }
 
+const Defs := preload("res://scripts/player_roles.gd")
+## 성향 파라미터 ← 그 역할 가중치에서 보는 능력치들
+const TRAIT_KEYS := {
+	RUN: ["off_ball", "acceleration", "top_speed"],
+	PRESS: ["press_technique", "work_rate", "stamina", "aggression"],
+	RISK: ["vision", "through_pass", "creativity", "long_pass"],
+	DRIB: ["dribbling", "agility", "balance", "technique"],
+	SHOOT: ["finishing", "long_shot", "composure"],
+}
+## 임시 결정: 성향 = 포지션 평균(아래 표) + TRAIT_GAIN × (가중치 점수 − 포지션 평균 점수). 포지션 안에서 역할 차이만 가중치로 정한다
+const TRAIT_GAIN := 0.8
+
+## 기준 표: 위치값 + 포지션별 성향 수준. 성향 칸은 포지션 평균 계산에만 쓰고, 실제 값은 role_p(가중치에서 계산).
 const ROLES := {
 	"gk": [0, 0, 0.0, 1.0, 0.0, 0, 0.2, 0.0, 0.0],
 	"gk_sweeper": [0, 0, 1.0, 1.0, 0.0, 0, 0.3, 0.0, 0.0],
@@ -248,6 +262,10 @@ const PRESETS := {
 }
 
 
+## 역할 id → 파라미터 9개 (69개 전부). 스크립트 로드 때 만든다(스레드 경쟁 방지)
+static var role_p := _derive_roles()
+
+
 ## 프리셋 이름 → 시뮬 입력. axes_override가 있으면 4축만 바꾼다(매트릭스 실험용).
 static func build(preset: String, axes_override: Array = []) -> Dictionary:
 	assert(PRESETS.has(preset), "모르는 프리셋: " + preset)
@@ -255,8 +273,8 @@ static func build(preset: String, axes_override: Array = []) -> Dictionary:
 	var slots: Array = FORMATIONS[p.formation]
 	var roles: Array = []
 	for r in p.roles:
-		assert(ROLES.has(r), "모르는 역할: " + r)
-		roles.append(ROLES[r])
+		assert(role_p.has(r), "모르는 역할: " + r)
+		roles.append(role_p[r])
 	var axes: Array = axes_override if axes_override.size() == 4 else p.axes
 	return {
 		"name": preset,
@@ -265,3 +283,44 @@ static func build(preset: String, axes_override: Array = []) -> Dictionary:
 		"roles": roles,
 		"axes": axes.map(func(x): return x / 100.0),
 	}
+
+
+static func _trait_score(w: Dictionary, keys: Array) -> float:
+	var sum := 0.0
+	for k in keys:
+		sum += w.get(k, 0)
+	return sum / (3.0 * keys.size())
+
+
+static func _derive_roles() -> Dictionary:
+	# 포지션(slot)별: 기준 표 역할들의 파라미터 평균, 가중치 점수 평균
+	var slot_p := {}
+	var slot_f := {}
+	var slot_n := {}
+	for d in Defs.ROLES:
+		if not ROLES.has(d[0]):
+			continue
+		var sl: String = d[1]
+		if not slot_n.has(sl):
+			slot_p[sl] = PackedFloat32Array()
+			slot_p[sl].resize(9)
+			slot_f[sl] = {}
+			slot_n[sl] = 0
+		slot_n[sl] += 1
+		for k in 9:
+			slot_p[sl][k] += ROLES[d[0]][k]
+		for t in TRAIT_KEYS:
+			slot_f[sl][t] = slot_f[sl].get(t, 0.0) + _trait_score(d[3], TRAIT_KEYS[t])
+	var out := {}
+	for d in Defs.ROLES:
+		var sl: String = d[1]
+		var n: float = slot_n[sl]
+		var p: Array = []
+		for k in 9:
+			p.append(ROLES[d[0]][k] if ROLES.has(d[0]) else slot_p[sl][k] / n)
+		if sl != "GK":  # GK는 표 값 그대로 (RUN = 스위핑 범위)
+			for t in TRAIT_KEYS:
+				var dev: float = _trait_score(d[3], TRAIT_KEYS[t]) - slot_f[sl][t] / n
+				p[t] = clampf(slot_p[sl][t] / n + TRAIT_GAIN * dev, 0.0, 1.0)
+		out[d[0]] = p
+	return out
