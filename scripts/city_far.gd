@@ -79,7 +79,6 @@ static func build(c: Node3D) -> void:
 	var gen = c.gen
 	var fixed := StaticBody3D.new()  # 다리·물가 난간 (항상)
 	fixed.name = "FixedBody"
-	c.add_child(fixed)
 	var flat := {}
 	var bld := {}
 	var roof := {}
@@ -99,10 +98,13 @@ static func build(c: Node3D) -> void:
 	for br in gen.bridges:
 		CityDraw.pylons(c, br, _batch_of(bld, tile((br.a + br.b) / 2)))
 	for r in gen.roads:
+		if r.bridge:
+			CityDraw.bridge(c, r, c.BRIDGE_Y, _batch_of(bld, tile((r.p0 + r.p1) / 2)), fixed)
+	c.add_child(fixed)  # 충돌 상자를 다 넣고 나서 트리에 붙인다 (붙은 몸에 넣으면 상자마다 모양을 다시 만들어 느림)
+	for r in gen.roads:
 		var key := tile((r.p0 + r.p1) / 2)
 		var f: Batch = _batch_of(flat, key)
 		if r.bridge:
-			CityDraw.bridge(c, r, c.BRIDGE_Y, _batch_of(bld, key), fixed)
 			f.box(c.pt(r, r.len / 2, 0, c.BRIDGE_Y + 0.02), c.sz(r.len, r.rh * 2, 0.04), road_c, r.yaw)
 			continue
 		var col: Color = alley_c if r.kind == "alley" else road_c
