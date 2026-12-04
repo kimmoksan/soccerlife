@@ -147,6 +147,25 @@ func _difference() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.godot/shots"))
 	ist.debug_map("res://.godot/shots/map_istanbul.png")
 	man.debug_map("res://.godot/shots/map_manchester.png")
+	# 손 정의 도시 전부: 길이 이어지고 랜드마크까지 가고, 서로 실루엣 3축 이상 다르다. 지도 PNG
+	var gens := {"이스탄불": ist, "맨체스터": man}
+	var ms := {"이스탄불": mi, "맨체스터": mm}
+	for c in CityDefs.HAND:
+		if gens.has(c):
+			continue
+		var t0 := Time.get_ticks_msec()
+		var g = CityGen.new().generate(CityDefs.get_def(c))
+		ms[c] = g.metrics()
+		gens[c] = g
+		print("  %s %s  (%d ms, 건물 %d)" % [c, _fmt(ms[c]), Time.get_ticks_msec() - t0, g.lots.size()])
+		_graph(g, c)
+		check(g.lots.size() > 5000, "%s 건물 충분 (%d)" % [c, g.lots.size()])
+		g.debug_map("res://.godot/shots/map_%s.png" % CityDefs.HAND[c].get("map", c))
+	var names: Array = ms.keys()
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			var ax := differ(ms[names[i]], ms[names[j]])
+			check(ax.size() >= 3, "%s vs %s 실루엣 %d축 (%s)" % [names[i], names[j], ax.size(), ", ".join(ax)])
 
 
 static func _fmt(m: Dictionary) -> String:
