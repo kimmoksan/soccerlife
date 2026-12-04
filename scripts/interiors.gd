@@ -142,8 +142,7 @@ static func shop_shell(city: Node3D, lot: Dictionary, face: Transform3D, w: floa
 	var root := Node3D.new()
 	root.transform = face
 	city.add_child(root)
-	var r: Rect2 = lot.r
-	var d := r.size.y if absf(lot.front.y) > 0.5 else r.size.x
+	var d: float = lot.d
 	var h: float = lot.fh
 	var wall: Color = lot.wall
 	var body := _room(city, root, w, h, d, wall, Color("d9c4a0"), 1.8)
