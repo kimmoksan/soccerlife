@@ -1,0 +1,19 @@
+extends SceneTree
+## 경기 1판 구간별 시간 (헤드리스). godot --headless --path . -s tools/match_prof.gd
+
+
+func _initialize() -> void:
+	var sq := MatchSquad.make(20261204, 65.0, 8.0)
+	var s := MatchSim.new(
+		MatchTactics.build("counter_442"), MatchTactics.build("press_433"), sq, sq, 3
+	)
+	s.prof_on = true
+	var t0 := Time.get_ticks_usec()
+	s.run_to_end()
+	var tot := Time.get_ticks_usec() - t0
+	print("total %.2fs  ticks %d  %.4f ms/tick" % [tot / 1e6, s.tick, tot / 1000.0 / s.tick])
+	var keys: Array = s.prof.keys()
+	keys.sort_custom(func(a, b): return s.prof[a] > s.prof[b])
+	for k in keys:
+		print("  %-12s %7.2fs  %5.1f%%" % [k, s.prof[k] / 1e6, 100.0 * s.prof[k] / tot])
+	quit()

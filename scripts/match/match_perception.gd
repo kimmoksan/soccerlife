@@ -20,24 +20,31 @@ static func update(s: MatchSim, i: int) -> void:
 	if mk >= 0:
 		# 수비수 자세: 공과 마크 대상을 같이 보려고 반쯤 연다
 		var to_m := (s.pos[mk] - p).normalized()
-		var strict: float = s.axes[t][2] * 0.5 + s._a(i, "marking") * 0.5
+		var strict: float = s.axes[t][2] * 0.5 + s.a_mark[i] * 0.5
 		f = (to_b * (1.0 - strict * 0.6) + to_m * (0.4 + strict * 0.6)).normalized()
 	elif s.vel[i].length_squared() > 4.0 and s.owner != i:
 		f = (s.vel[i].normalized() + to_b).normalized()
 	if f == Vector2.ZERO:
 		f = Vector2(s.dirs[t], 0)
 	s.facing[i] = f
+	if s.poss_team == t:
+		# shortcut: 상대 인지는 수비할 때만 쓴다(마크·인계). 공격 쪽은 실제 위치를 본다고 친다. 공격 반응(§8.4)에 인지가 필요해지면 다시 켠다
+		return
 	var scan := s.tick >= s.scan_at[i]
 	if scan:
-		var k_ := s._a(i, "anticipation") * 0.6 + s._a(i, "concentration") * 0.4
-		var iv := lerpf(2.0, 0.6, k_)
+		var iv := lerpf(2.0, 0.6, s.a_scan[i])
 		if p.distance_squared_to(b) > 900.0:
 			iv *= 1.4  # 공이 멀면 덜 자주
 		s.scan_at[i] = s.tick + int(iv * MatchSim.HZ)
+	elif (s.tick / MatchSim.BRAIN_EVERY + i) % 2 == 1:
+		# shortcut: 시야 갱신은 5Hz(두뇌 두 번에 한 번) — 0.2초면 반응 지연 안쪽. 판정 정밀도 문제 나오면 10Hz로
+		return
 	var o := 1 - t
 	var base := i * MatchSim.N
+	var ps := s.pos
+	var vs := s.vel
 	for k in range(o * 11, o * 11 + 11):
-		var q := s.pos[k]
+		var q := ps[k]
 		var dv := q - p
 		var d2 := dv.length_squared()
 		if d2 > R2 and not scan:
@@ -49,7 +56,7 @@ static func update(s: MatchSim, i: int) -> void:
 			s.perc_pos[base + k] = q + Vector2(s.rng.randfn(0.0, 1.2), s.rng.randfn(0.0, 1.2))
 		else:
 			continue
-		s.perc_vel[base + k] = s.vel[k]
+		s.perc_vel[base + k] = vs[k]
 		s.perc_tick[base + k] = s.tick
 
 

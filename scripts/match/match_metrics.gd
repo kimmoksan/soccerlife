@@ -79,10 +79,10 @@ static func _sample_team(s: MatchSim, t: int, b: Vector2) -> void:
 		for i in bl:
 			mean += s.to_u(t, s.pos[i])
 		mean /= maxf(bl.size(), 1)
-		var var_ := 0.0
+		var vsum := 0.0
 		for i in bl:
-			var_ += pow(s.to_u(t, s.pos[i]) - mean, 2)
-		var sd := sqrt(var_ / maxf(bl.size(), 1))
+			vsum += pow(s.to_u(t, s.pos[i]) - mean, 2)
+		var sd := sqrt(vsum / maxf(bl.size(), 1))
 		var bad := umax - umin > 45.0 or sd > 3.0
 		s.shape_bad[t] = s.shape_bad[t] + DT if bad else 0.0
 		if s.shape_bad[t] >= 2.0 and s.shape_bad[t] < 2.0 + DT:
@@ -123,21 +123,21 @@ static func _cell(p: Vector2) -> int:
 
 ## 같은 팀 두 선수가 2m 안에 2초 이상 (공 3m 안 경합은 제외)
 static func _overlap(s: MatchSim, b: Vector2) -> void:
+	var ps := s.pos
 	for t in 2:
 		for i in range(t * 11, t * 11 + 11):
 			for k in range(i + 1, t * 11 + 11):
 				var key := i * MatchSim.N + k
-				var close := s.pos[i].distance_squared_to(s.pos[k]) < 4.0
-				if close and s.pos[i].distance_squared_to(b) < 9.0:
+				var close := ps[i].distance_squared_to(ps[k]) < 4.0
+				if close and ps[i].distance_squared_to(b) < 9.0:
 					close = false
-				var v: float = s.ns_pair.get(key, 0.0)
-				v = v + DT if close else 0.0
+				if not close:
+					s.ns_pair[key] = 0.0
+					continue
+				var v := s.ns_pair[key] + DT
+				s.ns_pair[key] = v
 				if v >= 2.0 and v < 2.0 + DT:
 					s.nonsense("nonsense_overlap", t)
-				if v > 0.0:
-					s.ns_pair[key] = v
-				else:
-					s.ns_pair.erase(key)
 
 
 ## 반응 의무(1번 배정·인계 받음) 뒤 1초 안에 목표가 안 바뀌면 실패

@@ -2,7 +2,10 @@ extends SceneTree
 ## 실행: godot --headless --path . --script res://tests/test_match.gd
 ## 경기 시뮬 코어: 결정성, 오프사이드, 골, 라인 아웃, 성능 상한
 
-const PERF_LIMIT_SEC := 20.0  # 90분 1경기 상한 (지금 약 6~8초)
+## 성능 상한은 장비 부하에 덜 흔들리게 "같은 시점 보정 루프 대비 배수"로 본다.
+## 경기 전·후 보정 루프(고정 GDScript 연산)를 재서 평균 → 경기 시간 / 보정 시간.
+const PERF_RATIO_MAX := 70.0  # 한가할 때 약 40, 부하 2~3배일 때 48~55. 1.75배 회귀부터 잡힘
+const PERF_HARD_SEC := 90.0  # 부하가 아무리 커도 이건 넘으면 이상
 
 var failed := 0
 var squad: Array
@@ -108,7 +111,6 @@ func _test_offside() -> void:
 		if m.st.offsides[t] > 0:
 			break
 		if m.owner >= 0:
-			print("DBG owner=", m.owner, " k=", k, " restart=", m.restart)
 			break
 	check(m.st.offsides[t] == 1, "오프사이드 판정")
 	check(m.restart == MatchSim.Restart.FREE_KICK and m.restart_team == 1, "상대 간접 프리킥")
@@ -116,14 +118,38 @@ func _test_offside() -> void:
 
 func _test_full_match() -> void:
 	var m := _sim(3, "counter_442", "press_433")
+	var c0 := _calib()
 	var t0 := Time.get_ticks_msec()
 	m.run_to_end()
 	var sec := (Time.get_ticks_msec() - t0) / 1000.0
+	var cal := (c0 + _calib()) / 2.0
 	var r := m.result()
-	print("90분 1경기 %.2f초: %s" % [sec, JSON.stringify(r)])
-	check(sec < PERF_LIMIT_SEC, "성능 상한 %.1f초 (실제 %.2f초)" % [PERF_LIMIT_SEC, sec])
+	var ratio := sec / cal
+	print("90분 1경기 %.2f초 (보정 %.3f초, 배수 %.1f): %s" % [sec, cal, ratio, JSON.stringify(r)])
+	check(ratio < PERF_RATIO_MAX, "성능 배수 상한 %.0f (실제 %.1f)" % [PERF_RATIO_MAX, ratio])
+	check(sec < PERF_HARD_SEC, "절대 상한 %.0f초 (실제 %.2f초)" % [PERF_HARD_SEC, sec])
 	check(m.minute() > 89.0, "90분 끝까지")
 	check(r.goals[0] + r.goals[1] <= 12, "득점 폭주 없음 %s" % [r.goals])
 	check(r.shots[0] + r.shots[1] >= 4, "슈팅이 나온다 %s" % [r.shots])
 	check(not r.anomalies.has("nan"), "NaN 없음")
 	check(not r.anomalies.has("ball_stuck"), "공 멈춤 없음")
+
+
+## 보정 루프: 시뮬과 비슷한 연산(Vector2·Packed 배열·분기)을 고정 횟수. 장비 속도·부하 기준값(초)
+func _calib() -> float:
+	var ps := PackedVector2Array()
+	ps.resize(22)
+	for k in 22:
+		ps[k] = Vector2(k * 3.0 - 30.0, (k % 7) * 5.0 - 15.0)
+	var t0 := Time.get_ticks_usec()
+	var acc := 0.0
+	for n in 400000:
+		var p := ps[n % 22]
+		for k in 22:
+			var dv := ps[k] - p
+			var d2 := dv.length_squared()
+			if d2 < 400.0:
+				acc += dv.normalized().dot(Vector2.RIGHT)
+		ps[n % 22] = p + Vector2(0.001, -0.001)
+	var sec := (Time.get_ticks_usec() - t0) / 1e6
+	return sec + acc * 0.0

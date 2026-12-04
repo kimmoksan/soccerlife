@@ -17,23 +17,23 @@ static func update(s: MatchSim, t: int) -> void:
 	var prev: PackedVector2Array = m.prev
 	var fol := 0.0
 	var fn := 0
-	for s_ in range(1, 11):
-		var k := o * 11 + s_
+	for sl in range(1, 11):
+		var k := o * 11 + sl
 		# 상대 기준 좌표 (u, v): 상대 골에서 앞으로
 		var uv := Vector2(s.to_u(o, s.pos[k]), s.to_v(o, s.pos[k]))
-		avg[s_ - 1] = avg[s_ - 1].lerp(uv, a) if m.n > 0 else uv
+		avg[sl - 1] = avg[sl - 1].lerp(uv, a) if m.n > 0 else uv
 		# 따라옴 비율: 상대 k의 1초 이동과 가장 가까운 우리 선수 이동의 코사인
-		var mv := s.pos[k] - prev[s_ - 1]
+		var mv := s.pos[k] - prev[sl - 1]
 		if mv.length_squared() > 1.0:
 			var near := s._nearest1(t, s.pos[k])
 			var mv2: Vector2 = s.pos[near] - m.prev_ours[near % 11]
 			if mv2.length_squared() > 1.0:
 				fol += maxf(0.0, mv.normalized().dot(mv2.normalized()))
 				fn += 1
-		prev[s_ - 1] = s.pos[k]
+		prev[sl - 1] = s.pos[k]
 	var po: PackedVector2Array = m.prev_ours
-	for s_ in 11:
-		po[s_] = s.pos[t * 11 + s_]
+	for sl in 11:
+		po[sl] = s.pos[t * 11 + sl]
 	m.prev_ours = po
 	m.prev = prev
 	m.avg = avg

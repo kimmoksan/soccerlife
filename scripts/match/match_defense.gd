@@ -24,7 +24,7 @@ static func update(s: MatchSim, t: int, base_line: float, bu: float) -> float:
 		s.emit("press_jump", t, -1)
 	s.pressured[t] = pressured
 	var line := _line_state(s, t, base_line, bu, carrier, pressured)
-	_assign_123(s, t, carrier, bu)
+	_assign_123(s, t, carrier)
 	_responsibility(s, t)
 	return line
 
@@ -149,7 +149,7 @@ static func check_line_broken(s: MatchSim, t: int) -> void:
 # ---------------------------------------------------------------- C. 1-2-3 배정
 
 
-static func _assign_123(s: MatchSim, t: int, carrier: int, bu: float) -> void:
+static func _assign_123(s: MatchSim, t: int, carrier: int) -> void:
 	var o := 1 - t
 	var d1 := -1
 	var d2 := -1
@@ -314,8 +314,8 @@ static func _responsibility(s: MatchSim, t: int) -> void:
 		if nk >= 0:
 			# 받는 쪽 인지 지연 = anticipation·teamwork, 리더 leading이 줄임. 못 봤으면 다음 스캔까지
 			var lead := s.line_leader[t]
-			var k_ := s._a(i, "anticipation") * 0.5 + s._a(i, "teamwork") * 0.5
-			var delay := lerpf(0.9, 0.15, k_) * (1.0 - 0.3 * s._a(lead, "leading"))
+			var kk := s._a(i, "anticipation") * 0.5 + s._a(i, "teamwork") * 0.5
+			var delay := lerpf(0.9, 0.15, kk) * (1.0 - 0.3 * s._a(lead, "leading"))
 			if not MatchPerception.sees(s, i, nk):
 				delay = maxf(delay, (s.scan_at[i] - s.tick) / float(MatchSim.HZ) + 0.2)
 			s.mark_from[i] = s.tick + int(delay * MatchSim.HZ)

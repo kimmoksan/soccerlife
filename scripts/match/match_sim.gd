@@ -107,6 +107,9 @@ var a_work := PackedFloat32Array()
 var a_gk := PackedFloat32Array()
 var a_aggr := PackedFloat32Array()
 var a_head := PackedFloat32Array()
+var a_scan := PackedFloat32Array()  # 스캔 빈도 (예측·집중)
+var a_mark := PackedFloat32Array()
+var a_offb := PackedFloat32Array()
 
 # 공
 var b_pos := Vector3(0, BALL_R, 0)
@@ -179,7 +182,7 @@ var shape_bad := PackedFloat32Array([0.0, 0.0])
 var ns_rest := PackedFloat32Array([0.0, 0.0])
 var ns_off := PackedFloat32Array()
 var ns_idle := PackedFloat32Array()
-var ns_pair := {}
+var ns_pair := PackedFloat32Array()  # i*N+k 같은 팀 근접 지속 시간
 var jit_cell := PackedInt32Array()
 var jit_prev := PackedInt32Array()
 var jit_flips := PackedInt32Array()
@@ -191,6 +194,9 @@ var map: MatchInfluence
 
 # 지표
 var st := {}
+## 프로파일 (헤드리스 측정용, tools/match_prof.gd): 켜면 구간별 µs 누적
+var prof_on := false
+var prof := {}
 
 
 func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array, seed: int) -> void:
@@ -217,7 +223,10 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		a_work,
 		a_gk,
 		a_aggr,
-		a_head
+		a_head,
+		a_scan,
+		a_mark,
+		a_offb
 	]:
 		arr.resize(N)
 	search_off.resize(N)
@@ -236,6 +245,7 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 	perc_vel.resize(N * N)
 	perc_tick.resize(N * N)
 	perc_tick.fill(-99999)
+	ns_pair.resize(N * N)
 	why.resize(N)
 	why.fill("")
 	why_mark.resize(N)
@@ -323,6 +333,9 @@ func _derive(i: int) -> void:
 	a_gk[i] = (_a(i, "reflexes") + _a(i, "handling") + _a(i, "gk_positioning")) / 3.0
 	a_aggr[i] = _a(i, "aggression")
 	a_head[i] = _a(i, "heading") * 0.5 + _a(i, "jumping") * 0.5
+	a_scan[i] = _a(i, "anticipation") * 0.6 + _a(i, "concentration") * 0.4
+	a_mark[i] = _a(i, "marking")
+	a_offb[i] = _a(i, "off_ball")
 
 
 ## 백라인·라인 리더·추적 한계선·트랩 (§8.3-A·B)
@@ -402,9 +415,14 @@ func run_to_end() -> void:
 		step()
 
 
+func _pf(key: String, t0: int) -> void:
+	prof[key] = prof.get(key, 0) + Time.get_ticks_usec() - t0
+
+
 func step() -> void:
 	if finished:
 		return
+	var p0 := Time.get_ticks_usec() if prof_on else 0
 	tick += 1
 	half_ticks += 1
 	if keep_prev:
@@ -413,13 +431,28 @@ func step() -> void:
 	var tm := tick % TEAM_EVERY
 	if tm == 0:
 		map.update(pos, vel, team)
+		if prof_on:
+			_pf("map", p0)
+			p0 = Time.get_ticks_usec()
 		_team_brain(0)
+		if prof_on:
+			_pf("team", p0)
+			p0 = Time.get_ticks_usec()
 		MatchMetrics.sample(self)
+		if prof_on:
+			_pf("metrics", p0)
+			p0 = Time.get_ticks_usec()
 		if tick % HZ == 0:
 			MatchOppModel.update(self, 0)
 			MatchOppModel.update(self, 1)
+			if prof_on:
+				_pf("opp", p0)
+				p0 = Time.get_ticks_usec()
 	elif tm == TEAM_EVERY / 2:
 		_team_brain(1)
+		if prof_on:
+			_pf("team", p0)
+			p0 = Time.get_ticks_usec()
 	if tick % 3 == 0:
 		_assign_chasers()
 	if restart != Restart.NONE:
@@ -435,8 +468,16 @@ func step() -> void:
 		)
 		if near_t if not far else k % BRAIN_FAR_EVERY == 0:
 			_player_brain(i)
+	if prof_on:
+		_pf("brains", p0)
+		p0 = Time.get_ticks_usec()
 	_body()
+	if prof_on:
+		_pf("body", p0)
+		p0 = Time.get_ticks_usec()
 	_ball()
+	if prof_on:
+		_pf("ball", p0)
 	if owner >= 0:
 		st.poss_ticks[team[owner]] += 1
 	if half_ticks >= half_len and restart == Restart.NONE and shot == Shot.NONE:
@@ -681,8 +722,9 @@ func _nearest(t: int, p: Vector2, n: int, skip_gk: bool) -> Array:
 func _nearest1(t: int, p: Vector2) -> int:
 	var best := -1
 	var bd := 1e18
+	var ps := pos
 	for i in range(t * 11 + 1, t * 11 + 11):
-		var dd := pos[i].distance_squared_to(p)
+		var dd := ps[i].distance_squared_to(p)
 		if dd < bd:
 			bd = dd
 			best = i
@@ -745,8 +787,18 @@ func _assign_chasers() -> void:
 func _player_brain(i: int) -> void:
 	var before := tgt[i]
 	if restart == Restart.NONE:
-		MatchPerception.update(self, i)
-	_brain_inner(i)
+		if prof_on:
+			var q0 := Time.get_ticks_usec()
+			MatchPerception.update(self, i)
+			_pf("perception", q0)
+		else:
+			MatchPerception.update(self, i)
+	if prof_on:
+		var q1 := Time.get_ticks_usec()
+		_brain_inner(i)
+		_pf("b_" + why[i], q1)
+	else:
+		_brain_inner(i)
 	if why_tick[i] != tick and tgt[i].distance_squared_to(before) > 0.25:
 		nonsense("nonsense_no_reason", team[i])
 
@@ -849,6 +901,9 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 	var opp := (1 - t) * cells
 	var dens := map.dens
 	var nd := _nearest1(1 - t, a)  # 가장 가까운 수비수의 시야 밖이면 가산 (블라인드사이드 §8.4-G)
+	var nf := facing[nd]
+	var np := pos[nd]
+	var blind_b := 0.2 * a_offb[i]
 	for k in 10:
 		var c := a
 		if k > 0 and k < 9:
@@ -877,8 +932,8 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 			sc -= 3.0
 		if k == 9:
 			sc += 0.5 * run
-		if nd >= 0 and MatchPerception.blind_to(self, nd, c):
-			sc += 0.2 * _a(i, "off_ball")
+		if nf.dot((c - np).normalized()) < MatchPerception.COS_BLUR:
+			sc += blind_b
 		if sc > best_s:
 			best_s = sc
 			best = c
@@ -889,10 +944,11 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 func _separate(i: int) -> void:
 	var t := team[i]
 	var p := tgt[i]
+	var ps := pos
 	for k in range(t * 11 + 1, t * 11 + 11):
 		if k == i:
 			continue
-		var dv := p - pos[k]
+		var dv := p - ps[k]
 		var dd := dv.length_squared()
 		if dd < 9.0 and dd > 0.0001:
 			p += dv / sqrt(dd) * (3.0 - sqrt(dd)) * 0.5
@@ -1410,6 +1466,8 @@ func _touches() -> void:
 func _touch(i: int, in_box: bool, h: float, sp: float, b: Vector2) -> void:
 	var t := team[i]
 	var is_gk := i % 11 == 0
+	if _offside_called(i):
+		return
 	if shot == Shot.SAVE:
 		_gk_save(i)
 		return
@@ -1441,8 +1499,8 @@ func _touch(i: int, in_box: bool, h: float, sp: float, b: Vector2) -> void:
 		p *= 0.55 + 0.45 * a_inter[i]
 	if rng.randf() < clampf(p, 0.1, 0.97):
 		_gain(i)
-		return
-	_deflect(i, 0.45)
+	else:
+		_deflect(i, 0.45)
 
 
 func _deflect(i: int, keep: float) -> void:
@@ -1493,14 +1551,22 @@ func _offside_reset_if_opponent(i: int) -> void:
 		offside_mask = 0
 
 
+## 오프사이드 위치 선수가 공을 건드리면(잡든 흘리든) 판정 → 상대 간접 프리킥
+func _offside_called(i: int) -> bool:
+	var t := team[i]
+	if not (offside_mask & (1 << i)) or kicker < 0 or team[kicker] != t:
+		return false
+	st.offsides[t] += 1
+	emit("offside", t, i)
+	offside_mask = 0
+	_begin_restart(Restart.FREE_KICK, 1 - t, pos[i], 1.5)
+	return true
+
+
 ## 공 소유 획득 (오프사이드·소유 전환·압박 성공 지표)
 func _gain(i: int) -> void:
 	var t := team[i]
-	if offside_mask & (1 << i) and kicker >= 0 and team[kicker] == t:
-		st.offsides[t] += 1
-		emit("offside", t, i)
-		offside_mask = 0
-		_begin_restart(Restart.FREE_KICK, 1 - t, pos[i], 1.5)
+	if _offside_called(i):
 		return
 	offside_mask = 0
 	if kicker >= 0 and team[kicker] == t and intended >= 0 and owner < 0:
@@ -1526,6 +1592,8 @@ func _gain(i: int) -> void:
 		cp_lost[t] = -99999
 		cp_lost[1 - t] = tick
 		st.cp_losses[1 - t] += 1
+		for k in range((1 - t) * 11, (1 - t) * 11 + 11):  # 뺏긴 팀: 전환 순간 0.2~0.5초 안에 둘러봄
+			scan_at[k] = mini(scan_at[k], tick + int(lerpf(0.5, 0.2, a_scan[k]) * HZ))
 		poss_team = t
 		poss_tick = tick
 		emit("win", t, i)
@@ -1561,6 +1629,7 @@ func _begin_restart(kind: int, t: int, at: Vector2, wait: float) -> void:
 			pos[restart_taker] = at - Vector2(dirs[t] * 0.5, 0)
 	poss_team = t
 	poss_tick = tick
+	scan_at.fill(tick)  # 재개 뒤 첫 두뇌에서 다 둘러봄
 	if kind != Restart.KICKOFF:
 		emit("restart", t, restart_taker, {"kind": Restart.keys()[kind]})
 	for k in N:
