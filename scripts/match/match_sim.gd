@@ -137,6 +137,55 @@ var restart_pos := Vector2.ZERO
 var restart_at := 0
 var restart_taker := -1
 
+# 수비 자동 반응 (§8.3, MatchDefense)
+var pressured := [false, false]
+var line_state := PackedInt32Array([0, 0])
+var line_why := ["", ""]
+var line_u := PackedFloat32Array([30.0, 30.0])
+var line_leader := PackedInt32Array([-1, -1])
+var back_line: Array = [[], []]
+var line_broken := [false, false]
+var line_follow_at := PackedInt32Array()
+var line_seen := PackedFloat32Array()
+var line_err := PackedFloat32Array()
+var trap_on := [false, false]  # 오프사이드 트랩 (팀 설정)
+var d1 := PackedInt32Array([-1, -1])
+var d2 := PackedInt32Array([-1, -1])
+var d1_mode := PackedInt32Array([0, 0])
+var mark_of := PackedInt32Array()
+var mark_from := PackedInt32Array()
+var why_mark: Array = []
+var track_limit := PackedFloat32Array()  # 대인 추적 한계선 (자기 진영 u)
+var last_pass_du := 0.0
+var press_t0 := PackedInt32Array([-99999, -99999])
+var cp_lost := PackedInt32Array([-99999, -99999])
+var latency_sum := PackedFloat32Array([0.0, 0.0])
+var latency_n := PackedInt32Array([0, 0])
+# 인지 (§8.2, MatchPerception)
+var facing := PackedVector2Array()
+var scan_at := PackedInt32Array()
+var perc_pos := PackedVector2Array()
+var perc_vel := PackedVector2Array()
+var perc_tick := PackedInt32Array()
+# 상대 읽기 (§8.5, MatchOppModel)
+var opp_model: Array = [{}, {}]
+# 이유 코드 (§8.9) · 말이 안 되는 움직임 감지 (§9.4)
+var why: Array = []
+var why_tick := PackedInt32Array()
+var obligations: Array = []
+var in_final := [false, false]
+var in_box := [false, false]
+var shape_bad := PackedFloat32Array([0.0, 0.0])
+var ns_rest := PackedFloat32Array([0.0, 0.0])
+var ns_off := PackedFloat32Array()
+var ns_idle := PackedFloat32Array()
+var ns_pair := {}
+var jit_cell := PackedInt32Array()
+var jit_prev := PackedInt32Array()
+var jit_flips := PackedInt32Array()
+var jit_t0 := PackedInt32Array()
+var match_s := 5400.0  # 경기 시뮬 길이(초). 압축 규칙(§9.6 약 1,200초)이면 set_match_len
+
 # 영향 맵 (§4.2) 2m 그리드, 팀별 도달 밀도
 var map: MatchInfluence
 
@@ -174,6 +223,23 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 	search_off.resize(N)
 	for arr in [touch_cd, tackle_cd, decide_at, search_n]:
 		arr.resize(N)
+	for arr in [
+		line_follow_at, mark_from, why_tick, scan_at, jit_cell, jit_prev, jit_flips, jit_t0
+	]:
+		arr.resize(N)
+	for arr in [line_seen, line_err, track_limit, ns_off, ns_idle]:
+		arr.resize(N)
+	mark_of.resize(N)
+	mark_of.fill(-1)
+	facing.resize(N)
+	perc_pos.resize(N * N)
+	perc_vel.resize(N * N)
+	perc_tick.resize(N * N)
+	perc_tick.fill(-99999)
+	why.resize(N)
+	why.fill("")
+	why_mark.resize(N)
+	why_mark.fill("")
 	role.resize(N)
 	role_id.resize(N)
 	attrs.resize(N)
@@ -211,6 +277,29 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 	]:
 		st[k] = [0, 0] if k != "xg" and k != "shape_break_s" else [0.0, 0.0]
 	st["anomalies"] = {}
+	for k in [
+		"final_third_entries",
+		"box_entries",
+		"ppda_pass",
+		"def_actions",
+		"press_starts",
+		"press_wins5",
+		"cp_losses",
+		"cp_regain5",
+		"behind_line",
+		"shape_breaks",
+		"handover_gap",
+		"free_man_samples",
+		"buildup_samples",
+		"interceptions",
+		"long_passes",
+		"obligations"
+	]:
+		st[k] = [0, 0]
+	st["nonsense"] = [{}, {}]
+	for t in 2:
+		_setup_defense(t, tacs[t])
+		opp_model[t] = MatchOppModel.new_model()
 	_new_half(1)
 
 
@@ -234,6 +323,55 @@ func _derive(i: int) -> void:
 	a_gk[i] = (_a(i, "reflexes") + _a(i, "handling") + _a(i, "gk_positioning")) / 3.0
 	a_aggr[i] = _a(i, "aggression")
 	a_head[i] = _a(i, "heading") * 0.5 + _a(i, "jumping") * 0.5
+
+
+## 백라인·라인 리더·추적 한계선·트랩 (§8.3-A·B)
+func _setup_defense(t: int, tac: Dictionary) -> void:
+	var bl: Array = []
+	for s in range(1, 11):
+		if base_du[t * 11 + s] <= 1.0:
+			bl.append(t * 11 + s)
+	bl.sort_custom(func(a, b): return base_v[a] < base_v[b])
+	back_line[t] = bl
+	var lead := -1
+	for i in bl:
+		if absf(base_v[i]) < 16.0 and (lead < 0 or _a(i, "leading") > _a(lead, "leading")):
+			lead = i  # shortcut: 자동(CB 중 leading 최고). 직접 지정은 tac.line_leader 슬롯으로
+	if tac.has("line_leader"):
+		lead = t * 11 + int(tac.line_leader)
+	line_leader[t] = lead if lead >= 0 else bl[0]
+	trap_on[t] = tac.get("offside_trap", axes[t][1] >= 0.7)  # shortcut: 기본값 = 압박 높이 70 이상이면 켬
+	for s in range(1, 11):
+		var i := t * 11 + s
+		var du := base_du[i]
+		var lim := 105.0
+		if du <= 1.0:
+			lim = 55.0 if absf(base_v[i]) < 16.0 else 75.0  # CB 하프라인, 풀백 측면 끝까지
+		elif du < 12.0:
+			lim = 70.0  # 앵커·6번: 중앙 1/3
+		track_limit[i] = lim + float(tac.get("track_limit_delta", 0.0))
+
+
+## 경기 시뮬 길이(초) — 압축 규칙. 하프 길이·추가시간을 비례로
+func set_match_len(sec: float) -> void:
+	match_s = sec
+	half_len = int((sec / 2.0) * HZ + (half_len - 45 * 60 * HZ) * sec / 5400.0)
+
+
+func nonsense(id: String, t: int) -> void:
+	st.nonsense[t][id] = st.nonsense[t].get(id, 0) + 1
+	emit(id, t, -1)
+
+
+## 반응 의무 등록 (1초 안 목표가 안 바뀌면 nonsense_no_reaction)
+func oblige(i: int, kind: String) -> void:
+	if i >= 0:
+		obligations.append([i, tick, tgt[i], why[i], kind])
+
+
+func _why(i: int, code: String) -> void:
+	why[i] = code
+	why_tick[i] = tick
 
 
 # ---------------------------------------------------------------- 진행
@@ -276,6 +414,10 @@ func step() -> void:
 	if tm == 0:
 		map.update(pos, vel, team)
 		_team_brain(0)
+		MatchMetrics.sample(self)
+		if tick % HZ == 0:
+			MatchOppModel.update(self, 0)
+			MatchOppModel.update(self, 1)
 	elif tm == TEAM_EVERY / 2:
 		_team_brain(1)
 	if tick % 3 == 0:
@@ -307,13 +449,14 @@ func step() -> void:
 
 
 func minute() -> float:
-	return (45.0 if half == 2 else 0.0) + half_ticks / float(HZ) / 60.0
+	return (45.0 if half == 2 else 0.0) + half_ticks / float(HZ) / 60.0 * (5400.0 / match_s)
 
 
 func _new_half(h: int) -> void:
 	half = h
 	half_ticks = 0
-	half_len = (45 * 60 + rng.randi_range(60, 180 if h == 1 else 300)) * HZ
+	var stoppage := rng.randi_range(60, 180 if h == 1 else 300) * match_s / 5400.0
+	half_len = int((match_s / 2.0 + stoppage) * HZ)
 	dirs = PackedInt32Array([1, -1]) if h == 1 else PackedInt32Array([-1, 1])
 	_set_kickoff(0 if h == 1 else 1)
 
@@ -449,6 +592,8 @@ func _team_brain(t: int) -> void:
 	else:
 		line = clampf(bu - 32.0, lerpf(9.0, 18.0, press_ax), lerpf(30.0, 52.0, press_ax))
 		line = maxf(minf(line, bu - 4.0), 4.0)  # 공보다 앞에 남은 수비 라인은 쓸모없다
+		if ph != Phase.SET:
+			line = MatchDefense.update(self, t, line, bu)
 		stretch = lerpf(1.0, 0.82, press_ax)
 		width = 0.7
 		shift = 0.42
@@ -461,6 +606,10 @@ func _team_brain(t: int) -> void:
 			continue
 		var u := line + base_du[i] * stretch
 		var v := base_v[i] * width + bv * shift
+		if not attacking and ph != Phase.SET and i in back_line[t]:
+			u = MatchDefense.follower_line(self, i)  # 라인 리더 신호를 지연 뒤 따름
+			v += MatchDefense.slide_offset(self, i) * width
+			v = bv + clampf(v - bv, -30.0, 30.0)
 		if attacking:
 			var f := 1.0 if ph != Phase.BUILD else 0.6
 			u += r[MatchTactics.DU] * f
@@ -480,13 +629,22 @@ func _team_brain(t: int) -> void:
 			n = 1 + roundi(2.0 * press_ax)  # 역압박
 		if bu < 30.0:
 			n += 1  # 우리 박스 근처: 한 명 더 붙는다
-		pr = _nearest(t, pos[owner], n, true)
+		pr = _nearest(t, pos[owner], n + 1, true)
+		pr.erase(d2[t])  # 2번은 커버
+		if d1[t] >= 0:
+			pr.erase(d1[t])
+			pr.push_front(d1[t])
+		pr.resize(mini(pr.size(), n))
 		var lim := 10.0 + 15.0 * press_ax
 		for k in range(pr.size() - 1, 0, -1):  # 첫 명은 항상, 나머지는 가까울 때만
 			if pos[pr[k]].distance_to(pos[owner]) > lim:
 				pr.remove_at(k)
 	pressers[t] = pr
 	if attacking or ph == Phase.SET:
+		d1[t] = -1
+		d2[t] = -1
+		if attacking:
+			_clear_marks(t)
 		return
 	# 형태 붕괴 감지: 수비 중 필드 선수 앞뒤 간격
 	var umin := 999.0
@@ -497,7 +655,13 @@ func _team_brain(t: int) -> void:
 		umax = maxf(umax, u2)
 	if umax - umin > 55.0:
 		st.shape_break_s[t] += float(TEAM_EVERY) / HZ
+	MatchDefense.check_line_broken(self, t)
 	_check_anomalies(t)
+
+
+func _clear_marks(t: int) -> void:
+	for i in range(t * 11, t * 11 + 11):
+		mark_of[i] = -1
 
 
 func _nearest(t: int, p: Vector2, n: int, skip_gk: bool) -> Array:
@@ -579,20 +743,33 @@ func _assign_chasers() -> void:
 
 
 func _player_brain(i: int) -> void:
+	var before := tgt[i]
+	if restart == Restart.NONE:
+		MatchPerception.update(self, i)
+	_brain_inner(i)
+	if why_tick[i] != tick and tgt[i].distance_squared_to(before) > 0.25:
+		nonsense("nonsense_no_reason", team[i])
+
+
+func _brain_inner(i: int) -> void:
 	var t := team[i]
 	if restart != Restart.NONE:
+		_why(i, "restart")
 		_restart_target(i)
 		return
 	if owner == i:
+		_why(i, "on_ball")
 		_on_ball(i)
 		return
 	var b := ball2()
 	if owner < 0:
 		if intended == i:
+			_why(i, "receive")
 			tgt[i] = _ball_predict(clampf(pos[i].distance_to(b) / spd_max[i], 0.0, 1.5))
 			urg[i] = 1.0
 			return
 		if chaser[t] == i:
+			_why(i, "chase")
 			var dd := pos[i].distance_to(b)
 			tgt[i] = _ball_predict(clampf(dd / spd_max[i], 0.0, 1.5))
 			urg[i] = 1.0
@@ -601,6 +778,7 @@ func _player_brain(i: int) -> void:
 	var a := anchor[i]
 	var s := i % 11
 	if s == 0:
+		_why(i, "gk")
 		tgt[i] = a
 		urg[i] = 0.8
 		if owner >= 0 and team[owner] != t:
@@ -610,29 +788,32 @@ func _player_brain(i: int) -> void:
 				urg[i] = 1.0
 		return
 	if poss_team == t and phase[t] != Phase.TRANS_LOSS:
+		_why(i, "space")
 		tgt[i] = _space_search(i, a, r)
 	else:
-		if i in pressers[t] and owner >= 0:
+		if owner >= 0 and team[owner] != t and (i == d1[t] or i in pressers[t]):
 			var op := pos[owner]
-			var og := goal_of(1 - t)
-			# pursuit: 상대 예측 위치 + arrive 지연(1/1.6초) 보정, 골문 쪽 1m
-			var look := 0.6 + minf(op.distance_to(pos[i]) / spd_max[i], 1.0)
-			tgt[i] = op + vel[owner] * look + (og - op).normalized() * 1.0
+			var jockey := i == d1[t] and d1_mode[t] == MatchDefense.D1.JOCKEY
+			if i == d1[t]:
+				tgt[i] = MatchDefense.d1_target(self, i)
+			else:
+				# pursuit: 상대 예측 위치 + arrive 지연(1/1.6초) 보정, 골문 쪽 1m
+				var og := goal_of(1 - t)
+				var look := 0.6 + minf(op.distance_to(pos[i]) / spd_max[i], 1.0)
+				tgt[i] = op + vel[owner] * look + (og - op).normalized() * 1.0
+			_why(i, "jockey" if jockey else "press")
 			urg[i] = 0.75 + 0.25 * a_work[i]
 			if op.distance_to(pos[i]) < 1.7 and tackle_cd[i] < tick:
-				_try_tackle(i)
+				if not jockey or rng.randf() < 0.15:  # 지연은 거의 태클 안 함
+					_try_tackle(i)
 			return
-		var mark: float = axes[t][2]
-		var target := a
-		if mark > 0.05:
-			var m := _nearest1(1 - t, a)
-			if m >= 0:
-				var opp: Vector2 = pos[m]
-				if opp.distance_to(a) < 8.0 + 10.0 * mark:
-					var og := goal_of(1 - t)
-					var gs := opp + (og - opp).normalized() * 2.0
-					target = a.lerp(gs, 0.25 + 0.65 * mark)
-		tgt[i] = target
+		if owner >= 0 and team[owner] != t and i == d2[t]:
+			_why(i, "cover")
+			tgt[i] = MatchDefense.d2_target(self, i)
+		else:
+			var mt := MatchDefense.mark_target(self, i, a)
+			_why(i, "mark" if mt != a else "anchor")
+			tgt[i] = mt
 	var to := tgt[i] - pos[i]
 	urg[i] = clampf(0.5 + to.length() / 20.0, 0.5, 1.0) * (0.8 + 0.2 * a_work[i])
 	_separate(i)
@@ -667,6 +848,7 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 	var own := t * cells
 	var opp := (1 - t) * cells
 	var dens := map.dens
+	var nd := _nearest1(1 - t, a)  # 가장 가까운 수비수의 시야 밖이면 가산 (블라인드사이드 §8.4-G)
 	for k in 10:
 		var c := a
 		if k > 0 and k < 9:
@@ -695,6 +877,8 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 			sc -= 3.0
 		if k == 9:
 			sc += 0.5 * run
+		if nd >= 0 and MatchPerception.blind_to(self, nd, c):
+			sc += 0.2 * _a(i, "off_ball")
 		if sc > best_s:
 			best_s = sc
 			best = c
@@ -914,6 +1098,11 @@ func _kick_pass(i: int, rcv: int, aim: Vector2, loft: bool, press: float, throw 
 	intended = rcv
 	pass_target = p + dir * dd
 	pass_from_u = to_u(t, p)
+	last_pass_du = to_u(t, aim) - pass_from_u
+	if pass_from_u < 63.0:
+		st.ppda_pass[t] += 1
+	if loft:
+		st.long_passes[t] += 1
 	if loft:
 		var flat := dd * 0.85
 		var ang := deg_to_rad(30.0 if not throw else 20.0)
@@ -1029,6 +1218,8 @@ func _try_tackle(i: int) -> void:
 	var r := rng.randf()
 	var p_foul := 0.03 + 0.05 * a_aggr[i]
 	st.tackles[t] += 1
+	if to_u(1 - t, pos[v]) < 63.0:
+		st.def_actions[t] += 1
 	if r < p_foul:
 		st.fouls[t] += 1
 		emit("foul", t, i, {"on": v})
@@ -1316,9 +1507,25 @@ func _gain(i: int) -> void:
 		st.passes_ok[t] += 1
 		if to_u(t, pos[i]) - pass_from_u > 10.0:
 			st.fwd_passes[t] += 1
+	if kicker >= 0 and team[kicker] != t and intended >= 0 and owner < 0:
+		st.interceptions[t] += 1
+		if to_u(1 - t, pos[i]) < 63.0:
+			st.def_actions[t] += 1
+	if kicker >= 0 and team[kicker] == t and owner < 0:
+		var o := 1 - t
+		if to_u(o, pos[i]) < line_u[o] - 1.0 and phase[o] != Phase.SET:
+			st.behind_line[o] += 1  # 상대 라인 뒤에서 받음
 	if poss_team != t:
 		if to_u(t, pos[i]) > HL:
 			st.press_wins[t] += 1
+		if tick - press_t0[t] < 5 * HZ:
+			st.press_wins5[t] += 1
+		if tick - cp_lost[t] < 5 * HZ:
+			st.cp_regain5[t] += 1
+		press_t0[t] = -99999
+		cp_lost[t] = -99999
+		cp_lost[1 - t] = tick
+		st.cp_losses[1 - t] += 1
 		poss_team = t
 		poss_tick = tick
 		emit("win", t, i)
@@ -1457,6 +1664,8 @@ func result() -> Dictionary:
 		"shape_break_s": [snappedf(st.shape_break_s[0], 0.1), snappedf(st.shape_break_s[1], 0.1)],
 		"anomalies": st.anomalies,
 		"ticks": tick,
+		"sim_s": snappedf(tick / float(HZ), 0.01),
+		"metrics": MatchMetrics.report(self),
 	}
 
 
