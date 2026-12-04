@@ -1,6 +1,7 @@
 extends SceneTree
 ## 대량 시뮬 실험실: 전술 A × 전술 B × 상황 × 시드 N → 지표 집계 (CSV + JSON).
-## 실행: godot --headless --path . --script res://tools/match_lab.gd -- --seeds=10 --situation=full
+## 실행: powershell -NoProfile -File tools/run_godot.ps1 --headless --path .
+##       --script res://tools/match_lab.gd ++ --seeds=10 --situation=full  (구분자는 ++)
 ## 옵션: --presets=a,b,... (기본 전부) --seeds=N --situation=full|corner|goal_kick
 ##       --threads=K (기본 CPU 수) --quality=65 --out=user://match_lab (확장자 없이)
 ## 두 팀은 같은 선수단(거울)을 써서 전술 차이만 본다.
