@@ -1,51 +1,37 @@
 extends Node3D
 ## 도시: 정의(city_defs) → 배치(city_gen) → 그리기·스트리밍·이동·실내.
-## - 항상 로드: 땅·물·길·인도·건물 몸통·지붕·랜드마크 (256m 타일 MultiMesh, 인스턴스 색 1 머티리얼)
-## - 근처만 로드(청크 128m, LOAD_R 안): 창문·간판·글씨·가로수·가로등·벤치·주차 차·충돌·오클루더
+## - city_far: 항상 로드(지형·물·다리·길·건물 몸통·지붕·랜드마크·대중교통 풍경, 256m 타일 MultiMesh)
+## - city_chunk: 근처만 로드(청크 128m: 창문·간판·글씨·소품·주차 차·충돌·오클루더)
+## - city_life: 행인(횡단·감독 알아보기)·페리·트램 / traffic: NPC 차 / car: 내 차 / interiors: 실내
 ## - 근처 가게(SHELL_R 안)는 1층을 속이 빈 실내로 바꿔서 심리스로 들어간다. 나머지 건물 문은 페이드 실내.
+## 좌표: 배치는 축 정렬 '설계 좌표', 화면·물리는 휜 '월드 좌표' (gen.warp). 플레이어 위치는 to_plan 으로 바꿔 쓴다.
 ## 사용: CityScript.new().build(main)  (main.gd 는 그대로)
 ## 키: F 차 타기/내리기, T 빠른 이동(택시·대중교통·기사 차), E 들어가기
 
 signal incident(kind: String, fine: int, info: Dictionary)  # 교통 위반·사고 → 커리어/평판 훅
 signal traveled(mode: String, minutes: int, cost: int)  # 빠른 이동 → 시간·돈 훅
 signal entered(kind: String, info: Dictionary)  # 가게·집 실내 → 소비 시스템 훅
+signal recognized(info: Dictionary)  # 시민이 감독을 알아봄 → 평판·이벤트 훅
 
 const CityDefs := preload("res://scripts/city_defs.gd")
 const CityGen := preload("res://scripts/city_gen.gd")
+const CityFar := preload("res://scripts/city_far.gd")
+const CityChunk := preload("res://scripts/city_chunk.gd")
+const CityLife := preload("res://scripts/city_life.gd")
+const Batch := preload("res://scripts/city_batch.gd")
 const Traffic := preload("res://scripts/traffic.gd")
 const Car := preload("res://scripts/car.gd")
 const Interiors := preload("res://scripts/interiors.gd")
-const DEFAULT_CITY := "리스본"  # shortcut: 기준 도시 확정 전 임시. 무직일 때 보여줄 도시
-const TILE := 256.0
+const DEFAULT_CITY := "이스탄불"  # 기준 도시 (무직일 때 보여줄 도시)
 const LOAD_R := 300.0
 const UNLOAD_R := 400.0
 const SHELL_R := 55.0
-const SIDEWALK := 3.0
 const AVENUE_SIDE := CityGen.AVENUE_RH + 1.5  # 큰길 중심 → 인도
-const INTERIOR_POS := Vector3(6000, 0, 6000)  # 페이드 실내를 짓는 곳 (도시 밖)
-const SHOPS := [
-	"카페",
-	"편의점",
-	"치킨",
-	"분식",
-	"약국",
-	"꽃집",
-	"빵집",
-	"PC방",
-	"노래방",
-	"안경",
-	"서점",
-	"미용실",
-	"국밥",
-	"세탁소",
-	"문구",
-	"피자",
-	"마트",
-	"헬스"
-]
-const BRIGHT := ["e8505b", "f2a541", "3fa7d6", "59c3a5", "9b6cd1", "f6d55c", "ef7fb4"]
+const BRIDGE_Y := 0.05  # 다리 상판 = 물가 길 높이 (차가 턱 없이 올라감)
+const WATER_Y := -0.3
+const INTERIOR_POS := Vector3(6000, 0, 6000)  # 페이드 실내를 짓는 곳 (도시 밖, 월드 좌표)
+const SHOPS := CityChunk.SHOPS
 const SHIRTS := ["e86a5c", "4aa3df", "f2c14e", "7bc47f", "b58bd6", "f5f5f0", "38404f", "e99a5a"]
-const HAIRS := ["2b2018", "5a3a22", "d9b25a", "1a1a1a", "8a5a3c"]
 ## 시간대별 비율(0~23시): 출퇴근에 높고 새벽에 낮다
 const TRAFFIC_CURVE := [
 	0.1,
@@ -73,44 +59,19 @@ const TRAFFIC_CURVE := [
 	0.3,
 	0.18
 ]
-const WALK_CURVE := [
-	0.05,
-	0.03,
-	0.02,
-	0.02,
-	0.05,
-	0.12,
-	0.3,
-	0.6,
-	0.8,
-	0.7,
-	0.75,
-	0.85,
-	1.0,
-	0.95,
-	0.85,
-	0.85,
-	0.9,
-	1.0,
-	1.0,
-	0.9,
-	0.75,
-	0.55,
-	0.35,
-	0.15
-]
-const MAX_WALKERS := 36
 const FARE_BASE := 4800
 const FARE_KM := 1500
 
 var main: Node3D
 var gen: CityGen
 var def: Dictionary
+var ident: Dictionary
 var city_name := ""
 var hour := 8.5  # shortcut: career 에 시간이 없어서 고정(--hour=). 시간 흐름은 인생 시뮬 붙일 때
 var matchday := false
 var chauffeur := false  # 기사 차: 명성·부 조건은 커리어에서 켠다
-var lots: Array[Rect2] = []  # 모든 부지 (기존 테스트 호환)
+var fame := -1.0  # 감독 명성 0~1 (시민이 알아보는 확률). 음수면 고용 여부로 짐작
+var lots: Array[Rect2] = []  # 모든 부지 (설계 좌표, 기존 테스트 호환)
 var walkers: Array = []
 var incidents: Array = []
 var traffic: Traffic
@@ -123,18 +84,20 @@ var interior: Node3D
 var interior_back := Vector3.ZERO
 var target := {}  # E 로 들어갈 곳
 var stats := {}  # 성능 수치 (생성 ms 등)
+var movers: Array = []  # 페리·트램 {node, a, b, t, speed, boat}
+var far_ground := {}  # lot id → [MultiMesh, index, Transform3D] (가게 1층: 실내 열면 숨김)
 var rng := RandomNumberGenerator.new()
+var unit := BoxMesh.new()
+var prism := PrismMesh.new()
+var dome := SphereMesh.new()
 var _mats := {}
 var _meshes := {}
-var _unit := BoxMesh.new()
-var _prism := PrismMesh.new()
-var _far_ground: Dictionary  # lot id → [MultiMesh, index, Transform3D] (가게 1층: 실내 열면 숨김)
 var _fade: ColorRect
 var _tick := 0.0
 var _speeding := 0.0
 var _last_fine := {}
 var _in_node := -1
-var _player_pos := Vector3(-23, 0, 25)
+var _spawn := Vector3(-23, 0, 25)  # --spawn= (설계 좌표)
 
 
 func build(m: Node3D, city := "") -> Node3D:
@@ -149,9 +112,10 @@ func build(m: Node3D, city := "") -> Node3D:
 			city = a.substr(7)
 		elif a.begins_with("--spawn="):
 			var xz := a.substr(8).split(",")
-			_player_pos = Vector3(float(xz[0]), 0, float(xz[1]))
+			_spawn = Vector3(float(xz[0]), 0, float(xz[1]))
 	city_name = city if city != "" else _club_city()
 	def = CityDefs.get_def(city_name, _club_country())
+	ident = def.identity
 	var reserve: Array[Rect2] = []
 	for p in m.PLACES:  # 장소 건물 + 입구~큰길 앞마당은 비운다
 		var s: Vector3 = p.size
@@ -161,27 +125,33 @@ func build(m: Node3D, city := "") -> Node3D:
 	var tg := Time.get_ticks_usec()
 	gen = CityGen.new().generate(def, reserve)
 	stats.gen_ms = (Time.get_ticks_usec() - tg) / 1000.0
+	Batch.gen = gen
 	for l in gen.lots:
 		lots.append(l.r)
 	rng.seed = def.seed
-	_unit.size = Vector3.ONE
-	_prism.size = Vector3.ONE
+	unit.size = Vector3.ONE
+	prism.size = Vector3.ONE
+	dome.radius = 0.5
+	dome.height = 0.5
+	dome.is_hemisphere = true
+	dome.radial_segments = 16
+	dome.rings = 6
+	_apply_sky()
 	var tf := Time.get_ticks_usec()
-	_build_far()
+	CityFar.terrain(self)
+	CityFar.build(self)
+	CityFar.transit(self)
 	stats.far_ms = (Time.get_ticks_usec() - tf) / 1000.0
 	traffic = Traffic.new()
 	traffic.setup(self)
 	add_child(traffic)
 	_spawn_car()
 	var tc := Time.get_ticks_usec()
-	_stream(_player_pos, true)
+	_stream(_spawn, true)
 	stats.chunks_ms = (Time.get_ticks_usec() - tc) / 1000.0
 	stats.chunks = chunks.size()
-	_walkers_init()
+	CityLife.init(self)
 	_build_fade()
-	for n in m.get_children():  # 그림자는 가까이만 (3인칭 도시, OPENSOURCE.md 15장) → 해상도↑
-		if n is DirectionalLight3D:
-			n.directional_shadow_max_distance = 80.0
 	stats.build_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	call_deferred("_start_modes")
 	return self
@@ -202,30 +172,84 @@ func _club_country() -> String:
 	return ""
 
 
+# ---------- 좌표 ----------
+
+
+func to_world(p: Vector3) -> Vector3:
+	## 설계 → 월드 (y 그대로)
+	var w: Vector2 = gen.warp(Vector2(p.x, p.z))
+	return Vector3(w.x, p.y, w.y)
+
+
+func to_plan(q: Vector3) -> Vector3:
+	var p: Vector2 = gen.unwarp(Vector2(q.x, q.z))
+	return Vector3(p.x, q.y, p.y)
+
+
+func world_xf(xf: Transform3D) -> Transform3D:
+	## 설계 변환 → 월드 (노드·충돌용: 기울이지 않고 돌리기만)
+	var o := Vector2(xf.origin.x, xf.origin.z)
+	return Transform3D(Basis(Vector3.UP, gen.warp_yaw(o)) * xf.basis, to_world(xf.origin))
+
+
 func player_pos() -> Vector3:
+	## 월드 좌표
 	if main.get("player") and is_instance_valid(main.player):
 		return main.player.position
-	return _player_pos
+	return to_world(_spawn)
+
+
+func plan_pos() -> Vector3:
+	return to_plan(player_pos())
+
+
+func surface_y(p: Vector2) -> float:
+	## 걷고 달리는 면의 높이 (설계 좌표, 물 위 = 다리)
+	var h := gen.height(p)
+	return BRIDGE_Y if h <= CityGen.SEABED else h
+
+
+func ground(p: Vector3) -> Vector3:
+	## 같은 x,z 의 땅 위 점 (설계 좌표)
+	return Vector3(p.x, surface_y(Vector2(p.x, p.z)), p.z)
+
+
+func pt(r: Dictionary, t: float, o: float, y := 0.0) -> Vector3:
+	## 길 기준 좌표(진행 t, 옆 o) → 설계 좌표
+	return Vector3(r.c + o, y, t) if r.v else Vector3(t, y, r.c + o)
+
+
+func sz(r: Dictionary, along: float, across: float, h: float) -> Vector3:
+	return Vector3(across, h, along) if r.v else Vector3(along, h, across)
+
+
+func reserved_at(p: Vector3, margin: float) -> bool:
+	for r in gen.reserved:
+		if r.grow(margin).has_point(Vector2(p.x, p.z)):
+			return true
+	return false
 
 
 func _process(delta: float) -> void:
-	var p := player_pos()
 	if driving:
 		main.player.position = car.position + Vector3(0, 1.0, 0)
-		var yaw := car.rotation.y
-		main.cam_pivot.rotation.y = lerp_angle(main.cam_pivot.rotation.y, yaw, 2.5 * delta)
+		main.cam_pivot.rotation.y = lerp_angle(
+			main.cam_pivot.rotation.y, car.rotation.y, 2.5 * delta
+		)
+	var p := plan_pos()
 	_tick += delta
 	if _tick > 0.25:
 		_tick = 0.0
 		_stream(p, false)
-		_update_shells(p)
-		_update_target(p)
+		_update_shells(player_pos())
+		_update_target(player_pos())
 		_check_moved()
 	if not load_queue.is_empty():  # 한 프레임에 한 청크씩 (끊김 방지)
 		var key: Vector2i = load_queue.pop_front()
 		if not chunks.has(key):
 			_build_chunk(key)
-	_walkers_step(delta, p)
+	CityLife.step(self, delta, p)
+	CityLife.transit_step(self, delta)
 	if driving:
 		_rules(delta)
 
@@ -247,51 +271,37 @@ func _unhandled_input(event: InputEvent) -> void:
 				_use_target()
 
 
-# ---------- 항상 로드: 원경 레이어 ----------
+# ---------- 하늘 ----------
 
 
-class Batch:
-	## MultiMesh 버퍼를 한 번에 채운다 (set_instance_* 반복보다 빠름)
-	var buf := PackedFloat32Array()
-	var n := 0
+func _apply_sky() -> void:
+	## 도시마다 하늘색·안개·햇빛 각도 (main 이 만든 환경을 덮어씀)
+	var sky: Dictionary = ident.sky
+	for n in main.get_children():
+		if n is WorldEnvironment:
+			var env: Environment = n.environment
+			var sm := env.sky.sky_material as ProceduralSkyMaterial
+			if sm:
+				sm.sky_top_color = Color(sky.sky)
+				sm.sky_horizon_color = Color(sky.horizon)
+				sm.ground_horizon_color = Color(sky.horizon)
+			env.fog_light_color = Color(sky.horizon)
+			env.fog_density = sky.fog
+		elif n is DirectionalLight3D:
+			n.light_color = Color(sky.sun)
+			n.rotation_degrees.x = sky.sun_pitch
+			n.directional_shadow_max_distance = 80.0  # 그림자는 가까이만 → 해상도↑ (OPENSOURCE.md 15장)
 
-	func add(xf: Transform3D, c: Color) -> int:
-		var b := xf.basis
-		var o := xf.origin
-		buf.append_array(
-			[
-				b.x.x,
-				b.y.x,
-				b.z.x,
-				o.x,
-				b.x.y,
-				b.y.y,
-				b.z.y,
-				o.y,
-				b.x.z,
-				b.y.z,
-				b.z.z,
-				o.z,
-				c.r,
-				c.g,
-				c.b,
-				c.a
-			]
-		)
-		n += 1
-		return n - 1
 
-	func box(center: Vector3, size: Vector3, c: Color, yaw := 0.0) -> int:
-		return add(Transform3D(Basis(Vector3.UP, yaw).scaled(size), center), c)
+# ---------- 그리기 도구 (city_far · city_chunk · city_draw · traffic 이 씀) ----------
 
 
 func _c(color: Color) -> Color:
-	## 스타일 채도 (main._toon 과 같은 식) — 인스턴스 색은 CPU 에서 미리
-	# 인스턴스 색(COLOR)은 셰이더가 sRGB 변환을 안 하므로 선형으로 넘긴다
+	## 스타일 채도 (main._toon 과 같은 식). 인스턴스 색(COLOR)은 셰이더가 sRGB 변환을 안 하므로 선형으로
 	return Color.from_hsv(color.h, clampf(color.s * main.style.sat, 0, 1), color.v).srgb_to_linear()
 
 
-func _inst_mat(outline: bool, box := true) -> Material:
+func inst_mat(outline: bool, box := true) -> Material:
 	var key := "inst%s%s" % [outline, box]
 	if not _mats.has(key):
 		var m: ShaderMaterial = main._toon(Color.WHITE, outline)
@@ -310,7 +320,7 @@ func mat(color: Color, outline := true) -> Material:
 	return _mats[key]
 
 
-func _mmi(
+func mmi(
 	parent: Node, mesh: Mesh, b: Batch, material: Material, vis_end := 0.0, shadow := true
 ) -> MultiMeshInstance3D:
 	if b.n == 0:
@@ -331,204 +341,139 @@ func _mmi(
 	return mi
 
 
-func _tile(p: Vector2) -> Vector2i:
-	return Vector2i(floori(p.x / TILE), floori(p.y / TILE))
+func cyl(top: float, bottom: float, h: float) -> Mesh:
+	var key := "c%s_%s_%s" % [top, bottom, h]
+	if not _meshes.has(key):
+		var m := CylinderMesh.new()
+		m.top_radius = top
+		m.bottom_radius = bottom
+		m.height = h
+		m.radial_segments = 8
+		_meshes[key] = m
+	return _meshes[key]
 
 
-func _build_far() -> void:
-	var ground := PlaneMesh.new()
-	ground.size = Vector2(def.size + 1200, def.size + 1200)
-	var gm := MeshInstance3D.new()
-	gm.mesh = ground
-	gm.material_override = mat(Color("9ccc7a"), false)
-	add_child(gm)
-	# Jolt 의 WorldBoundaryShape3D 는 크기 한계(기본 2km)가 있어서 도시 끝에서 떨어진다 → 큰 박스 땅
-	var body := StaticBody3D.new()
-	add_child(body)
-	_shape(body, Vector3(0, -1, 0), Vector3(def.size + 1200, 2, def.size + 1200))
-	var walls := StaticBody3D.new()  # 물가 난간 (물에 못 들어감)
-	add_child(walls)
-	for w in gen.water:
-		var pm := PlaneMesh.new()
-		pm.size = w.size
-		var wm := MeshInstance3D.new()
-		wm.mesh = pm
-		wm.material_override = mat(Color("4f9fd6"), false)
-		wm.position = Vector3(w.get_center().x, 0.06, w.get_center().y)
-		add_child(wm)
-		_shape(
-			walls,
-			Vector3(w.get_center().x, 0.6, w.get_center().y),
-			Vector3(w.size.x, 1.2, w.size.y)
+func sphere(r: float, h: float) -> Mesh:
+	var key := "s%s_%s" % [r, h]
+	if not _meshes.has(key):
+		var m := SphereMesh.new()
+		m.radius = r
+		m.height = h
+		m.radial_segments = 10
+		m.rings = 6
+		_meshes[key] = m
+	return _meshes[key]
+
+
+func shape(body: StaticBody3D, center: Vector3, size: Vector3, yaw := 0.0) -> void:
+	## 충돌 상자 (설계 좌표 → 월드). 휜 도시에선 긴 상자를 잘라서 휜 모양을 따라가게
+	var long := maxf(size.x, size.z)
+	if Batch.curved() and long > Batch.MAX_PIECE:
+		var rot := Basis(Vector3.UP, yaw)
+		var along_x := size.x >= size.z
+		var k := ceili(long / Batch.MAX_PIECE)
+		var axis: Vector3 = rot.x if along_x else rot.z
+		var piece := (
+			Vector3(size.x / k + 0.3, size.y, size.z)
+			if along_x
+			else Vector3(size.x, size.y, size.z / k + 0.3)
 		)
-	# 타일별 배치
-	var flat := {}
-	var bld := {}
-	var roof := {}
-	var tiles := {}
-	var road_c := _c(Color("7a808c"))
-	var walk_c := _c(Color("d8d4cc"))
-	for r in gen.roads:
-		var rr: Rect2 = gen.road_rect(r)
-		var key := _tile(rr.get_center())
-		var f: Batch = _get_batch(flat, key)
-		var mid: Variant = (r.a + r.b) / 2.0
-		var length: float = r.b - r.a
-		f.box(_pt(r, mid, 0, 0.02), _sz(r, length + r.rh * 2, r.rh * 2, 0.04), road_c)
-		# 세로 길 인도는 교차로 모퉁이까지 덮고, 가로 길 인도는 그 바깥에서 시작
-		var t0: float = r.a + (gen.node_rh[r.n0].x if r.v else gen.node_rh[r.n0].y + r.sw)
-		var t1: float = r.b - (gen.node_rh[r.n1].x if r.v else gen.node_rh[r.n1].y + r.sw)
-		if t1 > t0:
-			for side in [-1.0, 1.0]:
-				f.box(
-					_pt(r, (t0 + t1) / 2, side * (r.rh + r.sw / 2), 0.03),
-					_sz(r, t1 - t0, r.sw, 0.06),
-					walk_c
-				)
-	for b in gen.blocks:
-		var col: Variant = {"lots": "cfc8bb", "park": "8cc46e", "plaza": "e4d6b8", "yard": "cfc8bb"}[
-			b.kind
-		]
-		if b.kind == "lots" and b.zone in ["house", "villa", "apartment"]:
-			col = "a9d48a"
-		var br: Rect2 = b.r
-		_get_batch(flat, _tile(br.get_center())).box(
-			Vector3(br.get_center().x, 0.015, br.get_center().y),
-			Vector3(br.size.x, 0.03, br.size.y),
-			_c(Color(col))
-		)
-	for k in gen.lots.size():
-		var l: Dictionary = gen.lots[k]
-		var lr: Rect2 = l.r
-		var c := lr.get_center()
-		var key := _tile(c)
-		var bb: Batch = _get_batch(bld, key)
-		var wall := _c(l.wall)
-		var h: float = l.h
-		if l.enter == "seamless":
-			var gh: float = l.fh
-			var xf := Transform3D(
-				Basis.from_scale(Vector3(lr.size.x, gh, lr.size.y)), Vector3(c.x, gh / 2, c.y)
+		for i in k:
+			shape(body, center + axis * (long * ((i + 0.5) / k - 0.5)), piece, yaw)
+		return
+	var cs := CollisionShape3D.new()
+	if Batch.curved():  # 휜 자리는 상자가 평행사변형으로 기울어 있어서, 그 모서리 그대로 볼록 충돌
+		var xf := Batch.to_world(Transform3D(Basis(Vector3.UP, yaw), center))
+		var pts := PackedVector3Array()
+		for i in 8:
+			pts.append(
+				xf * ((Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1) - Vector3.ONE * 0.5) * size)
 			)
-			var idx := bb.add(xf, wall)
-			_far_ground[k] = [key, idx, xf]
-			bb.box(
-				Vector3(c.x, gh + (h - gh) / 2, c.y), Vector3(lr.size.x, h - gh, lr.size.y), wall
-			)
-		else:
-			bb.box(Vector3(c.x, h / 2, c.y), Vector3(lr.size.x, h, lr.size.y), wall)
-		if l.roof_type == "gable":
-			var along_x: bool = absf(l.front.y) > 0.5  # 용마루는 길과 나란히
-			var size := (
-				Vector3(lr.size.y + 0.6, 2.0, lr.size.x + 0.6)
-				if along_x
-				else Vector3(lr.size.x + 0.6, 2.0, lr.size.y + 0.6)
-			)
-			_get_batch(roof, key).box(
-				Vector3(c.x, h + 1.0, c.y), size, _c(l.roof), PI / 2 if along_x else 0.0
-			)
-		else:
-			bb.box(
-				Vector3(c.x, h + 0.25, c.y),
-				Vector3(lr.size.x + 0.3, 0.5, lr.size.y + 0.3),
-				wall.darkened(0.3)
-			)
-	for m in gen.landmarks:
-		_landmark(
-			m,
-			_get_batch(bld, _tile(m.r.get_center())),
-			_get_batch(flat, _tile(m.r.get_center())),
-			_get_batch(roof, _tile(m.r.get_center()))
-		)
-	for key in flat.keys() + bld.keys() + roof.keys():
-		tiles[key] = true
-	var bld_mm := {}
-	for key in tiles:
-		var node := Node3D.new()
-		node.name = "Far_%d_%d" % [key.x, key.y]
-		add_child(node)
-		_mmi(node, _unit, flat.get(key, Batch.new()), _inst_mat(false), 0.0, false)
-		var bm := _mmi(node, _unit, bld.get(key, Batch.new()), _inst_mat(true))
-		if bm:
-			bld_mm[key] = bm.multimesh
-		_mmi(node, _prism, roof.get(key, Batch.new()), _inst_mat(true))
-	for k in _far_ground:
-		_far_ground[k][0] = bld_mm[_far_ground[k][0]]
-	stats.instances_far = 0
-	for d in [flat, bld, roof]:
-		for key in d:
-			stats.instances_far += d[key].n
+		var cv := ConvexPolygonShape3D.new()
+		cv.points = pts
+		cs.shape = cv
+	else:
+		var sh := BoxShape3D.new()
+		sh.size = size
+		cs.shape = sh
+		cs.transform = Transform3D(Basis(Vector3.UP, yaw), center)
+	body.add_child(cs)
 
 
-func _get_batch(d: Dictionary, key: Vector2i) -> Batch:
-	if not d.has(key):
-		d[key] = Batch.new()
-	return d[key]
+func label(
+	parent: Node,
+	text: String,
+	xf: Transform3D,
+	color: Color,
+	px: float,
+	vis_end := 60.0,
+	billboard := false
+) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font = main.font
+	l.font_size = 64
+	l.pixel_size = px
+	l.modulate = color
+	l.outline_size = 12 if billboard else 0
+	l.transform = world_xf(xf)
+	l.visibility_range_end = vis_end
+	if billboard:
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	parent.add_child(l)
 
 
-func _landmark(m: Dictionary, bld: Batch, flat: Batch, roof: Batch) -> void:
-	var r: Rect2 = m.r
-	var c := r.get_center()
-	var col: Variant = _c(m.color)
-	var h: float = m.h
-	match m.kind:
-		"stadium":  # 잔디 + 네 면 관중석
-			flat.box(
-				Vector3(c.x, 0.05, c.y),
-				Vector3(r.size.x - 24, 0.1, r.size.y - 24),
-				_c(Color("5cb85c"))
-			)
-			for s in [-1.0, 1.0]:
-				bld.box(
-					Vector3(c.x, h / 2, c.y + s * (r.size.y / 2 - 6)), Vector3(r.size.x, h, 12), col
-				)
-				bld.box(
-					Vector3(c.x + s * (r.size.x / 2 - 6), h / 2, c.y),
-					Vector3(12, h, r.size.y - 24),
-					col.lightened(0.15)
-				)
-		"cathedral":  # 본당 + 종탑 둘 + 지붕
-			bld.box(Vector3(c.x, h * 0.3, c.y), Vector3(r.size.x, h * 0.6, r.size.y), col)
-			roof.box(
-				Vector3(c.x, h * 0.6 + 3, c.y),
-				Vector3(r.size.x + 1, 6, r.size.y + 1),
-				_c(Color("8a5a4a"))
-			)
-			for s in [-1.0, 1.0]:
-				bld.box(
-					Vector3(c.x + s * r.size.x * 0.32, h / 2, r.position.y + 4),
-					Vector3(7, h, 7),
-					col.darkened(0.05)
-				)
-		"tower":
-			bld.box(Vector3(c.x, h / 2, c.y), Vector3(r.size.x, h, r.size.y), col)
-			bld.box(
-				Vector3(c.x, h + 2, c.y),
-				Vector3(r.size.x * 0.6, 4, r.size.y * 0.6),
-				col.darkened(0.15)
-			)
-		_:  # 시장 등: 큰 홀 + 박공지붕
-			bld.box(Vector3(c.x, h / 2, c.y), Vector3(r.size.x, h, r.size.y), col)
-			roof.box(
-				Vector3(c.x, h + 2, c.y),
-				Vector3(r.size.x + 1, 4, r.size.y + 1),
-				_c(Color("a8603a"))
-			)
+func tree(
+	p: Vector3,
+	scale: float,
+	trunk: Batch,
+	crown: Batch,
+	body: StaticBody3D,
+	crng: RandomNumberGenerator
+) -> void:
+	var s := scale * crng.randf_range(0.85, 1.15)
+	trunk.add(
+		Transform3D(Basis.from_scale(Vector3.ONE * scale), p + Vector3(0, 1.2 * scale, 0)),
+		_c(Color("8a5a3c"))
+	)
+	var greens := ["6cbf5e", "559f4f", "7fcf6a"]
+	crown.add(
+		Transform3D(Basis.from_scale(Vector3.ONE * s), p + Vector3(0, 2.4 * scale + 1.1 * s, 0)),
+		_c(Color(greens[crng.randi() % 3]))
+	)
+	shape(body, p + Vector3(0, 1, 0), Vector3(0.6, 2, 0.6))
 
 
-func _pt(r: Dictionary, t: float, o: float, y := 0.0) -> Vector3:
-	## 길 기준 좌표(진행 t, 옆 o) → 월드
-	return Vector3(r.c + o, y, t) if r.v else Vector3(t, y, r.c + o)
+func face(l: Dictionary) -> Transform3D:
+	## 건물 앞면 가운데 기준 (설계 좌표. x: 앞면 가로, y: 위(1층 바닥=0), z: 길 쪽 바깥)
+	var r: Rect2 = l.r
+	var f: Vector2 = l.front
+	var ctr := r.get_center()
+	var depth := r.size.y if absf(f.y) > 0.5 else r.size.x
+	return Transform3D(
+		Basis(Vector3.UP, atan2(f.x, f.y)),
+		Vector3(ctr.x, l.top, ctr.y) + Vector3(f.x, 0, f.y) * depth / 2
+	)
 
 
-func _sz(r: Dictionary, along: float, across: float, h: float) -> Vector3:
-	return Vector3(across, h, along) if r.v else Vector3(along, h, across)
+func lot_width(l: Dictionary) -> float:
+	return l.r.size.x if absf(l.front.y) > 0.5 else l.r.size.y
 
 
-# ---------- 근처만 로드: 청크 ----------
+func _door_plan(l: Dictionary) -> Vector3:
+	return ground(face(l) * Vector3(0, 0, 1.0))
+
+
+func door_pos(l: Dictionary) -> Vector3:
+	## 문 앞 (월드 좌표)
+	return to_world(_door_plan(l))
+
+
+# ---------- 청크 스트리밍 ----------
 
 
 func _stream(p: Vector3, now: bool) -> void:
+	## p: 설계 좌표
 	var c := gen.chunk_of(Vector2(p.x, p.z))
 	var n := ceili(LOAD_R / CityGen.CHUNK)
 	var want := []
@@ -553,480 +498,15 @@ func _stream(p: Vector3, now: bool) -> void:
 
 func _build_chunk(key: Vector2i) -> void:
 	var t0 := Time.get_ticks_usec()
-	var node := Node3D.new()
-	node.name = "Chunk_%d_%d" % [key.x, key.y]
-	add_child(node)
-	chunks[key] = node
-	var cr := gen.chunk_rect(key)
-	var crng := RandomNumberGenerator.new()
-	crng.seed = hash([def.seed, key])
-	var flat := Batch.new()  # 차선·횡단보도
-	var detail := Batch.new()  # 창문·문·간판판
-	var obox := Batch.new()  # 외곽선 있는 작은 박스: 차양·돌출 간판·가로등 머리·벤치·주차 차
-	var trunk := Batch.new()
-	var crown := Batch.new()
-	var pole := Batch.new()
-	var body := StaticBody3D.new()
-	node.add_child(body)
-	var occ_v := PackedVector3Array()
-	var occ_i := PackedInt32Array()
-	for k in gen.chunk_roads.get(key, []):
-		_road_details(gen.roads[k], cr, flat, obox, trunk, crown, pole, body, crng)
-	for k in gen.chunk_lots.get(key, []):
-		var l: Dictionary = gen.lots[k]
-		_lot_details(l, node, detail, obox, crng)
-		var lr: Rect2 = l.r
-		var h: float = l.h
-		var y0: float = l.fh if l.enter == "seamless" else 0.0
-		_shape(
-			body,
-			Vector3(lr.get_center().x, (y0 + h) / 2, lr.get_center().y),
-			Vector3(lr.size.x, h - y0, lr.size.y)
-		)
-		if h > 7:
-			_occluder_box(occ_v, occ_i, lr, h)
-	for k in gen.chunk_blocks.get(key, []):
-		_block_details(gen.blocks[k], cr, flat, obox, trunk, crown, body, crng)
-	for k in gen.chunk_marks.get(key, []):
-		var m: Dictionary = gen.landmarks[k]
-		var mr: Rect2 = m.r
-		if m.kind == "stadium":
-			for s in [-1.0, 1.0]:
-				_shape(
-					body,
-					Vector3(
-						mr.get_center().x, m.h / 2, mr.get_center().y + s * (mr.size.y / 2 - 6)
-					),
-					Vector3(mr.size.x, m.h, 12)
-				)
-				_shape(
-					body,
-					Vector3(
-						mr.get_center().x + s * (mr.size.x / 2 - 6), m.h / 2, mr.get_center().y
-					),
-					Vector3(12, m.h, mr.size.y - 24)
-				)
-		else:
-			_shape(
-				body,
-				Vector3(mr.get_center().x, m.h / 2, mr.get_center().y),
-				Vector3(mr.size.x, m.h, mr.size.y)
-			)
-		_label(
-			node,
-			m.name,
-			Transform3D(Basis(), Vector3(mr.get_center().x, m.h + 6, mr.get_center().y)),
-			Color.WHITE,
-			0.08,
-			0.0,
-			true
-		)
-	_mmi(node, _unit, flat, _inst_mat(false), 0.0, false)
-	_mmi(node, _unit, detail, _inst_mat(false), 220.0, false)
-	_mmi(node, _unit, obox, _inst_mat(true), 200.0)
-	_mmi(node, _cyl(0.18, 0.26, 2.4), trunk, _inst_mat(true, false), 260.0)
-	_mmi(node, _sphere(1.4, 2.6), crown, _inst_mat(true, false), 300.0)
-	_mmi(node, _cyl(0.07, 0.09, 4.4), pole, _inst_mat(true, false), 160.0, false)
-	if not occ_v.is_empty():
-		var occ := ArrayOccluder3D.new()
-		occ.set_arrays(occ_v, occ_i)
-		var oi := OccluderInstance3D.new()
-		oi.occluder = occ
-		node.add_child(oi)
+	chunks[key] = CityChunk.build(self, key)
 	stats.chunk_ms_max = maxf(stats.get("chunk_ms_max", 0.0), (Time.get_ticks_usec() - t0) / 1000.0)
-
-
-func _cyl(top: float, bottom: float, h: float) -> Mesh:
-	var key := "c%s_%s_%s" % [top, bottom, h]
-	if not _meshes.has(key):
-		var m := CylinderMesh.new()
-		m.top_radius = top
-		m.bottom_radius = bottom
-		m.height = h
-		m.radial_segments = 8
-		_meshes[key] = m
-	return _meshes[key]
-
-
-func _sphere(r: float, h: float) -> Mesh:
-	var key := "s%s_%s" % [r, h]
-	if not _meshes.has(key):
-		var m := SphereMesh.new()
-		m.radius = r
-		m.height = h
-		m.radial_segments = 10
-		m.rings = 6
-		_meshes[key] = m
-	return _meshes[key]
-
-
-func _road_details(
-	r: Dictionary,
-	cr: Rect2,
-	flat: Batch,
-	obox: Batch,
-	trunk: Batch,
-	crown: Batch,
-	pole: Batch,
-	body: StaticBody3D,
-	crng: RandomNumberGenerator
-) -> void:
-	var white := _c(Color("f4f1ea"))
-	var yaw := 0.0 if r.v else PI / 2
-	var in0: float = (gen.node_rh[r.n0].x if r.v else gen.node_rh[r.n0].y) + r.sw + 0.5
-	var in1: float = (gen.node_rh[r.n1].x if r.v else gen.node_rh[r.n1].y) + r.sw + 0.5
-	var a: float = r.a + in0
-	var b: float = r.b - in1
-	# 중앙선 점선 (차 다니는 길)
-	if r.cars:
-		var t := a + 1.5
-		while t < b - 1.5:
-			var p := _pt(r, t, 0, 0.045)
-			if cr.has_point(Vector2(p.x, p.z)):
-				flat.box(p, Vector3(0.22, 0.01, 2.2), white, yaw)
-			t += 5.0
-		# 교차로 앞 횡단보도
-		for end in [[r.a, r.n0, 1.0], [r.b, r.n1, -1.0]]:
-			var cross_rh: float = gen.node_rh[end[1]].x if r.v else gen.node_rh[end[1]].y
-			if cross_rh <= 0:
-				continue
-			var tt: float = end[0] + end[2] * (cross_rh + 1.6)
-			var o: float = -r.rh + 0.7
-			while o < r.rh - 0.5:
-				var p := _pt(r, tt, o, 0.045)
-				if cr.has_point(Vector2(p.x, p.z)):
-					flat.box(p, Vector3(0.6, 0.01, 2.6), white, yaw)
-				o += 1.1
-	# 인도 소품: 나무 · 가로등 · 나무 · 벤치 반복 (좁은 골목은 가로등만)
-	var narrow: bool = r.sw < 2
-	for side in [-1.0, 1.0]:
-		var t := a + 2.0
-		var k := 0
-		while t < b - 1.0:
-			var p := _pt(r, t, side * (r.rh + 0.9))
-			if cr.has_point(Vector2(p.x, p.z)) and not _reserved(p, 1.5):
-				var kind := k % 4
-				if narrow:
-					kind = 1 if k % 2 == 0 else -1
-				if narrow and kind == 1:  # 좁은 골목: 벽에 붙은 등 (차양 위)
-					obox.box(
-						_pt(r, t, side * (r.rh + r.sw - 0.3), 3.9),
-						Vector3(0.4, 0.3, 0.4),
-						_c(Color("fff0b3"))
-					)
-					kind = -1
-				match kind:
-					1:
-						var lp := _pt(r, t, side * (r.rh + 0.5))
-						pole.add(Transform3D(Basis(), lp + Vector3(0, 2.2, 0)), _c(Color("4b5260")))
-						obox.box(
-							lp + Vector3(0, 4.45, 0), Vector3(0.5, 0.22, 0.5), _c(Color("fff0b3"))
-						)
-						_shape(body, lp + Vector3(0, 1.5, 0), Vector3(0.3, 3, 0.3))
-					3:
-						if r.kind == "avenue" and crng.randf() < 0.5:  # 주차된 차
-							_parked_car(obox, body, _pt(r, t, side * (r.rh - 1.1)), yaw, crng)
-						else:
-							_tree(p, 0.9, trunk, crown, body, crng)
-					-1:
-						pass
-					_:
-						_tree(p, 0.9, trunk, crown, body, crng)
-			k += 1
-			t += 6.0 if not narrow else 9.0
-
-
-func _parked_car(
-	obox: Batch, body: StaticBody3D, p: Vector3, yaw: float, crng: RandomNumberGenerator
-) -> void:
-	var col: Variant = _c(Color(Traffic.CAR_COLORS[crng.randi() % Traffic.CAR_COLORS.size()]))
-	obox.box(p + Vector3(0, 0.55, 0), Vector3(1.8, 0.7, 4.2), col, yaw)
-	obox.box(p + Vector3(0, 1.15, 0), Vector3(1.6, 0.55, 2.2), col.lightened(0.2), yaw)
-	_shape(body, p + Vector3(0, 0.7, 0), Vector3(1.8, 1.4, 4.2).rotated(Vector3.UP, yaw).abs())
-
-
-func _tree(
-	p: Vector3,
-	scale: float,
-	trunk: Batch,
-	crown: Batch,
-	body: StaticBody3D,
-	crng: RandomNumberGenerator
-) -> void:
-	var s := scale * crng.randf_range(0.85, 1.15)
-	trunk.add(
-		Transform3D(Basis.from_scale(Vector3.ONE * scale), p + Vector3(0, 1.2 * scale, 0)),
-		_c(Color("8a5a3c"))
-	)
-	var greens := ["6cbf5e", "559f4f", "7fcf6a"]
-	crown.add(
-		Transform3D(Basis.from_scale(Vector3.ONE * s), p + Vector3(0, 2.4 * scale + 1.1 * s, 0)),
-		_c(Color(greens[crng.randi() % 3]))
-	)
-	_shape(body, p + Vector3(0, 1, 0), Vector3(0.6, 2, 0.6))
-
-
-func _block_details(
-	b: Dictionary,
-	cr: Rect2,
-	flat: Batch,
-	obox: Batch,
-	trunk: Batch,
-	crown: Batch,
-	body: StaticBody3D,
-	crng: RandomNumberGenerator
-) -> void:
-	var r: Rect2 = b.r.intersection(cr)
-	if r.size.x < 2 or r.size.y < 2:
-		return
-	match b.kind:
-		"park":  # 나무 많이 + 산책길
-			var n := int(r.get_area() / 90.0)
-			for i in n:
-				var p := Vector3(
-					crng.randf_range(r.position.x, r.end.x),
-					0,
-					crng.randf_range(r.position.y, r.end.y)
-				)
-				if absf(p.x - b.r.get_center().x) > 2.5 and absf(p.z - b.r.get_center().y) > 2.5:
-					_tree(p, crng.randf_range(0.9, 1.5), trunk, crown, body, crng)
-			if b.r.has_point(cr.get_center()) or cr.has_point(b.r.get_center()):
-				var c: Vector2 = b.r.get_center()
-				flat.box(
-					Vector3(c.x, 0.035, c.y), Vector3(b.r.size.x, 0.02, 3), _c(Color("e4d6b8"))
-				)
-				flat.box(
-					Vector3(c.x, 0.035, c.y), Vector3(3, 0.02, b.r.size.y), _c(Color("e4d6b8"))
-				)
-		"plaza":  # 분수 + 벤치 + 가장자리 나무
-			if cr.has_point(b.r.get_center()):
-				var c: Vector2 = b.r.get_center()
-				obox.box(Vector3(c.x, 0.4, c.y), Vector3(10, 0.8, 10), _c(Color("cfc6b4")))
-				flat.box(Vector3(c.x, 0.82, c.y), Vector3(9, 0.02, 9), _c(Color("6fb8e8")))
-				obox.box(Vector3(c.x, 2.0, c.y), Vector3(1.2, 2.4, 1.2), _c(Color("e8dcc0")))
-				_shape(body, Vector3(c.x, 0.5, c.y), Vector3(10, 1, 10))
-				for i in 8:  # 분수 둘레 벤치
-					var a := i * TAU / 8
-					var bp := Vector3(c.x, 0, c.y) + Vector3(sin(a), 0, cos(a)) * 9.0
-					obox.box(
-						bp + Vector3(0, 0.45, 0), Vector3(1.6, 0.12, 0.5), _c(Color("b07a4a")), a
-					)
-					obox.box(
-						bp + Vector3(sin(a), 0, cos(a)) * 0.22 + Vector3(0, 0.78, 0),
-						Vector3(1.6, 0.4, 0.1),
-						_c(Color("b07a4a")),
-						a
-					)
-			# 광장 안 가로등 격자 + 노점
-			var gx := snappedf(r.position.x, 24.0) + 12.0
-			while gx < r.end.x:
-				var gz := snappedf(r.position.y, 24.0) + 12.0
-				while gz < r.end.y:
-					var gp := Vector3(gx, 0, gz)
-					if (
-						b.r.grow(-3).has_point(Vector2(gx, gz))
-						and gp.distance_to(Vector3(b.r.get_center().x, 0, b.r.get_center().y)) > 14
-					):
-						if crng.randf() < 0.25:
-							var sc := _c(Color(BRIGHT[crng.randi() % BRIGHT.size()]))
-							obox.box(
-								gp + Vector3(0, 0.5, 0), Vector3(2.4, 1.0, 1.4), _c(Color("e9dcc6"))
-							)
-							obox.box(gp + Vector3(0, 2.3, 0), Vector3(2.8, 0.2, 1.8), sc)
-							_shape(body, gp + Vector3(0, 0.5, 0), Vector3(2.4, 1.0, 1.4))
-						else:
-							obox.box(
-								gp + Vector3(0, 2.2, 0),
-								Vector3(0.16, 4.4, 0.16),
-								_c(Color("4b5260"))
-							)
-							obox.box(
-								gp + Vector3(0, 4.45, 0),
-								Vector3(0.5, 0.22, 0.5),
-								_c(Color("fff0b3"))
-							)
-					gz += 24.0
-				gx += 24.0
-			var t := r.position.x + 4
-			while t < r.end.x - 2:
-				for z in [b.r.position.y + 2.5, b.r.end.y - 2.5]:
-					if r.has_point(Vector2(t, z)):
-						_tree(Vector3(t, 0, z), 1.0, trunk, crown, body, crng)
-				t += 12.0
-		"lots":  # 블록 안마당 나무 몇 그루
-			var n := int(r.get_area() / 700.0)
-			for i in n:
-				var p := Vector2(
-					crng.randf_range(r.position.x, r.end.x), crng.randf_range(r.position.y, r.end.y)
-				)
-				if not _on_lot(p, 2.5):
-					_tree(
-						Vector3(p.x, 0, p.y), crng.randf_range(0.9, 1.3), trunk, crown, body, crng
-					)
-
-
-func _on_lot(p: Vector2, margin: float) -> bool:
-	for k in gen.chunk_lots.get(gen.chunk_of(p), []):
-		if gen.lots[k].r.grow(margin).has_point(p):
-			return true
-	return false
-
-
-func _reserved(p: Vector3, margin: float) -> bool:
-	for r in gen.reserved:
-		if r.grow(margin).has_point(Vector2(p.x, p.z)):
-			return true
-	return false
-
-
-func _face(l: Dictionary) -> Transform3D:
-	## 건물 앞면 가운데 기준 (x: 앞면 가로, y: 위, z: 길 쪽 바깥)
-	var r: Rect2 = l.r
-	var f: Vector2 = l.front
-	var c := r.get_center()
-	var depth := r.size.y if absf(f.y) > 0.5 else r.size.x
-	return Transform3D(
-		Basis(Vector3.UP, atan2(f.x, f.y)), Vector3(c.x, 0, c.y) + Vector3(f.x, 0, f.y) * depth / 2
-	)
-
-
-func lot_width(l: Dictionary) -> float:
-	return l.r.size.x if absf(l.front.y) > 0.5 else l.r.size.y
-
-
-func door_pos(l: Dictionary) -> Vector3:
-	return _face(l) * Vector3(0, 0, 1.0)
-
-
-func _lot_details(
-	l: Dictionary, node: Node3D, detail: Batch, obox: Batch, crng: RandomNumberGenerator
-) -> void:
-	var f := _face(l)
-	var w := lot_width(l)
-	var fh: float = l.fh
-	var lit := _c(Color("bfe0f2"))
-	var win := _c(Color("4a6a92"))
-	var glass := _c(Color("34506e"))
-	var start := 1
-	if l.store:
-		if l.enter != "seamless":  # 열리는 가게는 실내(interiors.gd)가 쇼윈도를 만든다
-			detail.add(
-				(
-					f
-					* Transform3D(
-						Basis.from_scale(Vector3(w * 0.8, 2.0, 0.1)), Vector3(0, 1.25, 0.03)
-					)
-				),
-				glass
-			)
-		var awning := Color(BRIGHT[crng.randi() % BRIGHT.size()])
-		obox.box(
-			f * Vector3(0, 2.75, 0.65),
-			Vector3(w * 0.9, 0.28, 1.3),
-			_c(awning),
-			f.basis.get_euler().y
-		)
-		detail.box(
-			f * Vector3(0, 3.55, 0.08),
-			Vector3(w * 0.75, 0.85, 0.16),
-			_c(Color("fbf7ec")),
-			f.basis.get_euler().y
-		)
-		_label(
-			node,
-			SHOPS[l.seed % SHOPS.size()],
-			f * Transform3D(Basis(), Vector3(0, 3.55, 0.18)),
-			awning.darkened(0.25),
-			0.011,
-			60.0
-		)
-	else:
-		start = 0
-		detail.box(
-			f * Vector3(0, 1.0, 0.04),
-			Vector3(1.1, 2.0, 0.16),
-			_c(Color("8a5a3c")),
-			f.basis.get_euler().y
-		)
-	for fl in range(start, l.floors):
-		var y: float = fl * fh + fh * 0.5
-		if l.zone == "downtown" and fl > 0:  # 통유리 띠창
-			detail.add(
-				(
-					f
-					* Transform3D(
-						Basis.from_scale(Vector3(w - 1.2, 1.5, 0.1)), Vector3(0, y + 0.1, 0.03)
-					)
-				),
-				glass
-			)
-			continue
-		var x := -w / 2 + 1.3
-		while x < w / 2 - 0.9:
-			if fl > 0 or absf(x) > 1.3:
-				detail.add(
-					f * Transform3D(Basis.from_scale(Vector3(1.0, 1.2, 0.1)), Vector3(x, y, 0.03)),
-					lit if crng.randf() < 0.25 else win
-				)
-			x += 2.1
-	if l.zone == "downtown" and l.floors >= 6 and crng.randf() < 0.5:  # 세로 돌출 간판
-		var sx := (w / 2 - 0.8) * (1 if crng.randf() < 0.5 else -1)
-		obox.box(
-			f * Vector3(sx, 6.6, 0.7),
-			Vector3(0.3, 4.4, 1.1),
-			_c(Color(BRIGHT[crng.randi() % BRIGHT.size()])),
-			f.basis.get_euler().y
-		)
-
-
-func _label(
-	parent: Node,
-	text: String,
-	xf: Transform3D,
-	color: Color,
-	px: float,
-	vis_end := 60.0,
-	billboard := false
-) -> void:
-	var l := Label3D.new()
-	l.text = text
-	l.font = main.font
-	l.font_size = 64
-	l.pixel_size = px
-	l.modulate = color
-	l.outline_size = 12 if billboard else 0
-	l.transform = xf
-	l.visibility_range_end = vis_end
-	if billboard:
-		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	parent.add_child(l)
-
-
-func _shape(body: StaticBody3D, center: Vector3, size: Vector3) -> void:
-	var cs := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = size
-	cs.shape = sh
-	cs.position = center
-	body.add_child(cs)
-
-
-func _occluder_box(v: PackedVector3Array, idx: PackedInt32Array, r: Rect2, h: float) -> void:
-	var b := v.size()
-	var rr := r.grow(-0.3)  # 살짝 안쪽 (자기 면을 가리지 않게)
-	for y in [0.0, h - 0.3]:
-		v.append(Vector3(rr.position.x, y, rr.position.y))
-		v.append(Vector3(rr.end.x, y, rr.position.y))
-		v.append(Vector3(rr.end.x, y, rr.end.y))
-		v.append(Vector3(rr.position.x, y, rr.end.y))
-	for q in [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7]]:
-		idx.append_array([b + q[0], b + q[1], b + q[2], b + q[0], b + q[2], b + q[3]])
 
 
 # ---------- 실내: 가게 심리스 / 나머지 페이드 ----------
 
 
-func _update_shells(p: Vector3) -> void:
+func _update_shells(world_p: Vector3) -> void:
+	var p := to_plan(world_p)
 	var near := {}
 	var c := gen.chunk_of(Vector2(p.x, p.z))
 	for x in range(c.x - 1, c.x + 2):
@@ -1042,25 +522,25 @@ func _update_shells(p: Vector3) -> void:
 		if not near.has(k):
 			shells[k].queue_free()
 			shells.erase(k)
-			var fg: Array = _far_ground[k]
+			var fg: Array = far_ground[k]
 			fg[0].set_instance_transform(fg[1], fg[2])
 	for k in near:
 		if not shells.has(k):
-			shells[k] = Interiors.shop_shell(
-				self, gen.lots[k], _face(gen.lots[k]), lot_width(gen.lots[k])
-			)
-			var fg: Array = _far_ground[k]
+			var l: Dictionary = gen.lots[k]
+			shells[k] = Interiors.shop_shell(self, l, world_xf(face(l)), lot_width(l))
+			var fg: Array = far_ground[k]
 			fg[0].set_instance_transform(
 				fg[1], Transform3D(Basis.from_scale(Vector3.ZERO), fg[2].origin)
 			)
 
 
-func _update_target(p: Vector3) -> void:
+func _update_target(world_p: Vector3) -> void:
+	var p := to_plan(world_p)
 	var best := {}
 	var bd := 1.8
 	if interior != null:
 		var exit: Vector3 = interior.get_meta("exit")
-		if Vector3(p.x, 0, p.z).distance_to(exit) < bd:
+		if Vector3(world_p.x, 0, world_p.z).distance_to(Vector3(exit.x, 0, exit.z)) < bd:
 			best = {"kind": "exit", "text": "[E]  밖으로 나가기"}
 	elif not driving:
 		var c := gen.chunk_of(Vector2(p.x, p.z))
@@ -1069,7 +549,8 @@ func _update_target(p: Vector3) -> void:
 				for k in gen.chunk_lots.get(Vector2i(x, z), []):
 					var l: Dictionary = gen.lots[k]
 					if l.enter == "fade":
-						var d := door_pos(l).distance_to(Vector3(p.x, 0, p.z))
+						var dp := _door_plan(l)
+						var d := Vector2(dp.x, dp.z).distance_to(Vector2(p.x, p.z))
 						if d < bd:
 							bd = d
 							best = {"kind": "door", "lot": k, "text": "[E]  들어가기"}
@@ -1079,7 +560,7 @@ func _update_target(p: Vector3) -> void:
 							"lot": k,
 							"text": "[E]  %s 둘러보기" % SHOPS[l.seed % SHOPS.size()]
 						}
-		if player_pos().distance_to(car.position) < 4.0:
+		if world_p.distance_to(car.position) < 4.0:
 			best = {"kind": "car", "text": "[F]  운전하기   ·   [T] 빠른 이동"}
 	if driving:
 		best = {"kind": "drive", "text": "[F] 내리기   ·   제한 %d km/h" % _limit_here()}
@@ -1107,7 +588,9 @@ func _use_target() -> void:
 
 
 func _enter_interior(l: Dictionary) -> void:
-	interior_back = door_pos(l) + Vector3(l.front.x, 0, l.front.y) * 1.5 + Vector3(0, 1, 0)
+	interior_back = (
+		to_world(_door_plan(l) + Vector3(l.front.x, 0, l.front.y) * 1.5) + Vector3(0, 1, 0)
+	)
 	interior = Interiors.pocket(self, l, INTERIOR_POS)
 	main.player.position = interior.get_meta("spawn")
 	entered.emit("building", {"zone": l.zone})
@@ -1147,8 +630,9 @@ func _spawn_car() -> void:
 	add_child(car)
 	# 집 앞 큰길(x=0) 가장자리에 세워 둔다
 	var side := -1.0 if def.get("drive_left", CityDefs.country_of(def).drive_left) else 1.0
-	car.position = Vector3(side * (CityGen.AVENUE_RH - 1.3), 0.6, 18)
-	car.rotation.y = 0.0 if side > 0 else PI
+	var p := ground(Vector3(side * (CityGen.AVENUE_RH - 1.3), 0, 18))
+	car.position = to_world(p) + Vector3(0, 0.6, 0)
+	car.rotation.y = (0.0 if side > 0 else PI) + gen.warp_yaw(Vector2(p.x, p.z))
 
 
 func _enter_car() -> void:
@@ -1177,20 +661,22 @@ func _exit_car() -> void:
 
 
 func road_at(p: Vector3) -> Dictionary:
+	## p: 설계 좌표
 	for k in gen.chunk_roads.get(gen.chunk_of(Vector2(p.x, p.z)), []):
 		var r: Dictionary = gen.roads[k]
-		if gen.road_rect(r).grow(-r.sw).has_point(Vector2(p.x, p.z)):
+		var rr: Rect2 = gen.road_rect(r)
+		if rr.grow(-minf(r.sw, minf(rr.size.x, rr.size.y) / 2 - 0.1)).has_point(Vector2(p.x, p.z)):
 			return r
 	return {}
 
 
 func _limit_here() -> int:
-	var r := road_at(car.position)
+	var r := road_at(to_plan(car.position))
 	return int(gen.speed_limit(r)) if not r.is_empty() else int(def.speed.street)
 
 
 func _rules(delta: float) -> void:
-	## 교통 법규: 과속(제한+10 을 3초 넘게) · 신호 위반(빨간불에 교차로 진입)
+	## 교통 법규: 과속(제한+10 을 3초 넘게) · 신호 위반(빨간불에 교차로 진입) · 보행자
 	var kmh := car.linear_velocity.length() * 3.6
 	var limit := _limit_here()
 	_speeding = _speeding + delta if kmh > limit + 10 else 0.0
@@ -1198,19 +684,19 @@ func _rules(delta: float) -> void:
 		_speeding = -20.0  # 한 번 걸리면 20초 쉼
 		_violation("speeding", {"kmh": int(kmh), "limit": limit})
 	var node := -1
-	var p := Vector2(car.position.x, car.position.z)
+	var cp := to_plan(car.position)
+	var p := Vector2(cp.x, cp.z)
 	var ni := gen.nearest_node(p)
 	var rh: Vector2 = gen.node_rh[ni]
 	var np: Vector2 = gen.nodes[ni]
 	if absf(p.x - np.x) < rh.y and absf(p.y - np.y) < rh.x:
 		node = ni
 	if node != _in_node and node >= 0 and traffic.has_light(node):
-		var v := car.linear_velocity
+		var v := car.linear_velocity.rotated(Vector3.UP, -gen.warp_yaw(p))  # 설계 좌표 기준 방향
 		var vertical := absf(v.z) > absf(v.x)
 		if v.length() > 2.0 and traffic.light(node, vertical) == 2:
 			_violation("red_light", {"node": node})
 	_in_node = node
-	# 행인 치기
 	for w in walkers:
 		var n: Node3D = w.node
 		if (
@@ -1250,6 +736,7 @@ func _violation(kind: String, info: Dictionary) -> void:
 
 
 func destinations() -> Array:
+	## 갈 곳 (pos: 설계 좌표)
 	var out := []
 	for p in main.PLACES:
 		var s: Vector3 = p.size
@@ -1257,14 +744,20 @@ func destinations() -> Array:
 		out.append({"name": p.name, "pos": p.pos + Vector3(side * (s.x / 2 + 2.5), 1, 0)})
 	for m in gen.landmarks:
 		var n := gen.nodes[gen.nearest_node(m.r.get_center())]
-		out.append({"name": m.name, "pos": Vector3(n.x + AVENUE_SIDE, 1, n.y + AVENUE_SIDE)})
+		out.append(
+			{
+				"name": m.name,
+				"pos": ground(Vector3(n.x + AVENUE_SIDE, 0, n.y + AVENUE_SIDE)) + Vector3(0, 1, 0)
+			}
+		)
 	return out
 
 
 func trip(dest: Vector3, mode: String) -> Dictionary:
-	## 빠른 이동 시간(분)·요금(원). 교통량이 많으면 차가 느려진다
-	var p := player_pos()
-	var km := gen.path_length(Vector2(p.x, p.z), Vector2(dest.x, dest.z)) / 1000.0
+	## 빠른 이동 시간(분)·요금(원). dest: 설계 좌표. 교통량이 많으면 차가 느려지고, 대중교통은 페리를 탈 수 있다
+	var p := plan_pos()
+	var by_transit := mode == "transit"
+	var km := gen.path_length(Vector2(p.x, p.z), Vector2(dest.x, dest.z), by_transit) / 1000.0
 	var jam: float = TRAFFIC_CURVE[int(hour) % 24]
 	var kmh: float = {"taxi": 34.0 - 14.0 * jam, "transit": 18.0, "chauffeur": 34.0 - 14.0 * jam}[mode]
 	var wait: float = {"taxi": 4.0, "transit": 8.0, "chauffeur": 0.0}[mode]
@@ -1282,16 +775,18 @@ func _travel_menu() -> void:
 
 func _travel_modes(d: Dictionary) -> void:
 	var opts := []
+	var names := {"taxi": "택시", "transit": "대중교통", "chauffeur": "기사 차"}
+	if "ferry" in ident.transit:
+		names.transit = "대중교통(페리 포함)"
 	for mode in ["taxi", "transit", "chauffeur"]:
 		if mode == "chauffeur" and not chauffeur:
 			continue
 		var t := trip(d.pos, mode)
-		var label: Variant = {"taxi": "택시", "transit": "대중교통", "chauffeur": "기사 차"}[mode]
 		opts.append(
 			[
 				(
 					"%s · %d분 · %s"
-					% [label, t.minutes, main.career.won(t.cost) if t.cost > 0 else "무료"]
+					% [names[mode], t.minutes, main.career.won(t.cost) if t.cost > 0 else "무료"]
 				),
 				_travel.bind(d, mode)
 			]
@@ -1306,80 +801,10 @@ func _travel(d: Dictionary, mode: String) -> void:
 		car.linear_velocity = Vector3.ZERO
 		_exit_car()
 	var t := trip(d.pos, mode)
-	_fade_do(func(): main.player.position = d.pos)
+	_fade_do(func(): main.player.position = to_world(d.pos))
 	traveled.emit(mode, t.minutes, t.cost)
 	# shortcut: 시간·요금은 신호만(career 에 시각·지출 API 생기면 연결)
 	main._toast("%s 도착 · %d분" % [d.name, t.minutes])
-
-
-# ---------- 행인 ----------
-
-
-func _walkers_init() -> void:
-	for i in MAX_WALKERS:
-		var node: Node3D = main._make_chibi(
-			self, Vector3.ZERO, Color(SHIRTS[i % SHIRTS.size()]), Color(HAIRS[i % HAIRS.size()])
-		)
-		var w := {
-			"node": node,
-			"a": Vector3.ZERO,
-			"b": Vector3.ZERO,
-			"fwd": true,
-			"speed": rng.randf_range(1.0, 1.6),
-			"phase": rng.randf() * TAU,
-			"down": 0.0
-		}
-		walkers.append(w)
-		_place_walker(w, _player_pos, 0.0)
-
-
-func _place_walker(w: Dictionary, p: Vector3, min_d: float) -> void:
-	## 근처 인도 아무 곳에 다시 배치 (멀어진 행인 재활용)
-	for tries in 12:
-		var off := Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(min_d, 110.0)
-		var key := gen.chunk_of(Vector2(p.x, p.z) + off)
-		var rs: Array = gen.chunk_roads.get(key, [])
-		if rs.is_empty():
-			continue
-		var r: Dictionary = gen.roads[rs[rng.randi() % rs.size()]]
-		if r.b - r.a < 14:
-			continue
-		var o: float = (r.rh + r.sw * 0.6) * (1 if rng.randf() < 0.5 else -1)
-		w.a = _pt(r, r.a + r.rh + r.sw + 1, o)
-		w.b = _pt(r, r.b - r.rh - r.sw - 1, o)
-		var start: Vector3 = w.a.lerp(w.b, rng.randf())
-		if start.distance_to(p) < min_d or _reserved(start, 0.5):
-			continue
-		w.node.position = start
-		return
-
-
-func _walkers_step(delta: float, p: Vector3) -> void:
-	var want := int(MAX_WALKERS * WALK_CURVE[int(hour) % 24])
-	for i in walkers.size():
-		var w: Dictionary = walkers[i]
-		var n: Node3D = w.node
-		n.visible = i < want and interior == null
-		if not n.visible:
-			continue
-		if w.down > 0:
-			w.down -= delta
-			if w.down <= 0:
-				n.rotation.x = 0
-			continue
-		if n.position.distance_to(p) > 140:
-			_place_walker(w, p, 70.0)
-			continue
-		var to: Vector3 = w.b if w.fwd else w.a
-		var d := to - n.position
-		d.y = 0
-		if d.length() < 0.2:
-			w.fwd = not w.fwd
-			continue
-		n.position += d.normalized() * w.speed * delta
-		n.rotation.y = atan2(-d.x, -d.z)
-		w.phase += delta * w.speed * 6.0
-		n.position.y = absf(sin(w.phase)) * 0.07  # 통통 걷기
 
 
 # ---------- 이사 · 실행 모드 ----------
@@ -1419,18 +844,18 @@ func _start_modes() -> void:
 						var l: Dictionary = gen.lots[k]
 						if (
 							l.enter == "seamless"
-							and (
-								l.r.get_center().distance_to(Vector2(_player_pos.x, _player_pos.z))
-								< 200
-							)
+							and l.r.get_center().distance_to(Vector2(_spawn.x, _spawn.z)) < 200
 						):
-							var dp := door_pos(l)
 							var fr := Vector3(l.front.x, 0, l.front.y)
 							var depth: float = l.r.size.y if absf(fr.z) > 0.5 else l.r.size.x
-							main.player.position = dp - fr * (1.0 + depth * 0.25) + Vector3(0, 1, 0)
+							main.player.position = (
+								to_world(_door_plan(l) - fr * (1.0 + depth * 0.25))
+								+ Vector3(0, 1, 0)
+							)
 							_update_shells(main.player.position)
-							main.cam_pivot.rotation.y = atan2(fr.x, fr.z)  # 문 쪽에서 안을 본다
-							main.cam_pivot.rotation.x = deg_to_rad(-10)
+							main.cam_pivot.rotation.y = (
+								atan2(fr.x, fr.z) + gen.warp_yaw(l.r.get_center())
+							)  # 문 쪽에서 안을 본다
 							break
 				"house":
 					for l in gen.lots:
@@ -1446,6 +871,7 @@ func _start_modes() -> void:
 
 func _perf() -> void:
 	## 성능 측정: 큰길을 따라 15m/s 로 30초 이동하며 FPS·드로우콜·메모리 기록 후 종료
+	## 헤드리스면 렌더링이 없어서 FPS 는 CPU 쪽(스트리밍·교통·행인) 비용만 반영
 	var out := "user://city_perf.txt"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--perf-out="):
@@ -1457,12 +883,12 @@ func _perf() -> void:
 	var fps := []
 	var draws := 0
 	var t := 0.0
-	var start: Vector3 = main.player.position
+	var start := plan_pos()
 	while t < 30.0:
 		await get_tree().process_frame
 		var dt := get_process_delta_time()
 		t += dt
-		main.player.position = start + Vector3(0, 0, -15.0 * t)
+		main.player.position = to_world(ground(start + Vector3(0, 0, -15.0 * t))) + Vector3(0, 1, 0)
 		main.cam_pivot.rotation.y = 0
 		fps.append(1.0 / maxf(dt, 0.0001))
 		draws = maxi(
