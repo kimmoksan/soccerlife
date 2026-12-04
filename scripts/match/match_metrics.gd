@@ -50,6 +50,19 @@ static func _sample_team(s: MatchSim, t: int, b: Vector2) -> void:
 		var in_box := bu > 105.0 - MatchSim.BOX_D and absf(s.to_v(t, b)) < MatchSim.BOX_HW
 		if in_box and not s.in_box[t]:
 			s.st.box_entries[t] += 1
+			if s.prof_on:  # 계측: 박스 진입 직전 행동 (pass = 패스 받음, 그 밖 = 운반)
+				var bk := "boxin_%d_%s" % [t, s.last_act]
+				s.prof[bk] = s.prof.get(bk, 0) + 1
+				var nd := 99.0
+				var nin := 0
+				for k in range((1 - t) * 11, (1 - t) * 11 + 11):
+					nd = minf(nd, s.pos[k].distance_to(b))
+					var ku := s.to_u(t, s.pos[k])
+					nin += 1 if ku > 105.0 - MatchSim.BOX_D and absf(s.to_v(t, s.pos[k])) < MatchSim.BOX_HW else 0
+				var dk2 := "boxin_nd_%d_%d" % [t, mini(int(nd), 6)]
+				s.prof[dk2] = s.prof.get(dk2, 0) + 1
+				s.prof["boxin_def_%d" % t] = s.prof.get("boxin_def_%d" % t, 0) + nin
+				s.prof["boxin_v_%d" % t] = s.prof.get("boxin_v_%d" % t, 0.0) + absf(s.to_v(t, b))
 		s.in_box[t] = in_box
 	else:
 		s.in_final[t] = false

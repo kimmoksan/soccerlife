@@ -959,6 +959,9 @@ func _brain_inner(i: int) -> void:
 			tgt[i] = mt
 	var to := tgt[i] - pos[i]
 	urg[i] = clampf(0.5 + to.length() / 20.0, 0.5, 1.0) * (0.8 + 0.2 * a_work[i])
+	if poss_team != t and (pos[i].distance_to(b) < 12.0 or to_u(t, b) < 35.0):
+		# 수비: 공이 가까이 있거나 자기 1/3이면 서둘러 자리 잡음 (전엔 자리 근처면 걷는 속도라 운반하는 선수에게 그냥 지나쳐졌다)
+		urg[i] = maxf(urg[i], 0.85 + 0.15 * a_work[i])
 	_separate(i)
 
 
@@ -1336,6 +1339,7 @@ func _on_ball(i: int) -> void:
 		1:
 			tgt[i] = best_tgt
 			urg[i] = 0.85
+			last_act = "carry"
 			_take_on(i, best_tgt, press_now)
 			if prof_on:
 				cal_drib = best_pc
@@ -1390,9 +1394,16 @@ func _takeon_def(i: int, aim: Vector2) -> int:
 	return k
 
 
-## 돌파 성공 확률. 임시 결정: 같은 능력이면 약 50% (현실 돌파 성공률 45~55%)
+## 돌파 성공 확률. 임시 결정: 같은 능력이면 약 50% (현실 돌파 성공률 45~55%),
+## 3m 안 다른 수비 1명마다 −0.12 (밀집 수비 앞 돌파는 협력 수비에 막힌다 — 로우블록 박스 진입 과다 원인)
 func _takeon_p(i: int, k: int, press: float) -> float:
-	return clampf(0.5 + 0.6 * (a_drib[i] - a_tackle[k]) - 0.15 * press, 0.15, 0.85)
+	var extra := 0
+	for o in range((1 - team[i]) * 11, (1 - team[i]) * 11 + 11):
+		if o != k and pos[o].distance_squared_to(pos[i]) < 9.0:
+			extra += 1
+	return clampf(
+		0.5 + 0.6 * (a_drib[i] - a_tackle[k]) - 0.15 * press - 0.12 * extra, 0.1, 0.85
+	)
 
 
 ## 서드맨 후보: k가 받아서 원터치로 줄 수 있는, 지금 공보다 앞(+5m) 동료 중 가장 안전한 쪽. [동료, 성공 확률]
@@ -2067,6 +2078,9 @@ func _gain(i: int) -> void:
 		cp_lost[t] = -99999
 		cp_lost[1 - t] = tick
 		st.cp_losses[1 - t] += 1
+		if prof_on:  # 계측: 뺏긴 곳(뺏긴 팀 기준 구역 0~2)과 마지막 행동
+			var lk := "loss_%d_%d_%s" % [1 - t, clampi(int(to_u(1 - t, pos[i]) / 35.0), 0, 2), last_act]
+			prof[lk] = prof.get(lk, 0) + 1
 		for k in range((1 - t) * 11, (1 - t) * 11 + 11):  # 뺏긴 팀: 전환 순간 0.2~0.5초 안에 둘러봄
 			scan_at[k] = mini(scan_at[k], tick + int(lerpf(0.5, 0.2, a_scan[k]) * HZ))
 		poss_team = t
