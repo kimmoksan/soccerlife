@@ -1,0 +1,12 @@
+{
+  "id": "SENS_possession_vs_passes",
+  "kind": "sensitivity",
+  "base": {"home": {"tactic": "preset:balanced_442"}, "away": {"tactic": "preset:balanced_442"}},
+  "vary": {"path": "home.axes.possession", "values": [20, 50, 80]},
+  "matches_per_value": 40, "common_random_numbers": true,
+  "expect": [
+    {"type": "monotonic", "metric": "home.possession", "sign": 1},
+    {"type": "monotonic", "metric": "home.passes", "sign": 1},
+    {"type": "monotonic", "metric": "home.long_ball_ratio", "sign": -1}
+  ]
+}

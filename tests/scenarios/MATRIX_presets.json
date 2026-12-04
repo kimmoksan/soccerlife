@@ -1,0 +1,13 @@
+{
+  "id": "MATRIX_presets_v1",
+  "kind": "matrix",
+  "tactics": ["preset:*"],
+  "ovr": 70,
+  "payoff": "xg_diff_per90",
+  "home_away_swap": true,
+  "seeds": {"min": 10, "max": 50, "stop_when_ci_excludes_zero": true},
+  "checks": ["mirror_near_zero", "antisymmetry", "dominant_strategy", "dominated_strategy",
+             "nash_support_min:4", "cycles_report", "hypothesis:H1"],
+  "hypotheses": {"H1": [["positional_play", ">", "low_block"], ["low_block", ">", "direct_long"],
+                        ["direct_long", ">", "gegenpress"], ["gegenpress", ">", "positional_play"]]}
+}
