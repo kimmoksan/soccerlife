@@ -6,7 +6,9 @@ $exe = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Fil
 if (-not $exe) { throw "Godot console exe not found" }
 $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
 $quoted = $GodotArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
-$p = Start-Process $exe -ArgumentList $quoted -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+# No -Wait: it waits for the whole child tree (console exe spawns the GUI exe) and can hang.
+$p = Start-Process $exe -ArgumentList $quoted -WindowStyle Hidden -PassThru -WorkingDirectory (Get-Location) -RedirectStandardOutput $out -RedirectStandardError $err
+$p.WaitForExit()
 Get-Content $out, $err
 Remove-Item $out, $err -ErrorAction SilentlyContinue
 exit $p.ExitCode
