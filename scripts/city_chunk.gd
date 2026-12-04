@@ -5,26 +5,6 @@ extends RefCounted
 const CityDraw := preload("res://scripts/city_draw.gd")
 const Batch := preload("res://scripts/city_batch.gd")
 const Traffic := preload("res://scripts/traffic.gd")
-const SHOPS := [
-	"카페",
-	"편의점",
-	"치킨",
-	"분식",
-	"약국",
-	"꽃집",
-	"빵집",
-	"PC방",
-	"노래방",
-	"안경",
-	"서점",
-	"미용실",
-	"국밥",
-	"세탁소",
-	"문구",
-	"피자",
-	"마트",
-	"헬스"
-]
 const BRIGHT := ["e8505b", "f2a541", "3fa7d6", "59c3a5", "9b6cd1", "f6d55c", "ef7fb4"]
 
 
@@ -336,7 +316,7 @@ static func _lot(
 		)
 		c.label(
 			node,
-			SHOPS[l.seed % SHOPS.size()],
+			c.shop_name(l),
 			f * Transform3D(Basis(), Vector3(0, 3.55, 0.18)),
 			awning.darkened(0.25),
 			0.011,

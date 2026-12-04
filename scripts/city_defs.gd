@@ -151,7 +151,8 @@ const COUNTRY := {
 		"roofs": ["4a4f5a", "5a5f6a", "7a4b3a"],
 		"walls": ["a8452f", "b5523a", "c9b8a0", "94402c", "e3dccd"],
 		"sky": "grey",
-		"marks": ["hall", "cathedral"]
+		"marks": ["hall", "cathedral"],
+		"shops": ["펍", "피시앤칩스", "카페", "약국", "신문가게", "빵집", "정육점", "서점", "마트", "이발소", "중고가게", "옷가게"]
 	},
 	"스페인":
 	{
@@ -160,7 +161,8 @@ const COUNTRY := {
 		"roofs": ["c0603a", "b5543a", "d07a4a"],
 		"walls": ["f2e6cf", "efd9b4", "f5f0e6", "e8c99a", "dfe6ea"],
 		"sky": "warm",
-		"marks": ["cathedral", "market"]
+		"marks": ["cathedral", "market"],
+		"shops": ["타파스", "카페", "빵집", "약국", "과일가게", "정육점", "와인가게", "옷가게", "신발가게", "아이스크림"]
 	},
 	"독일":
 	{
@@ -169,7 +171,8 @@ const COUNTRY := {
 		"roofs": ["9a3b2a", "5a5f6a", "8a4b3a"],
 		"walls": ["e8e2d6", "d5dce4", "f2e6cf", "c8b8a0", "b9c4cc"],
 		"sky": "mild",
-		"marks": ["hall", "cathedral"]
+		"marks": ["hall", "cathedral"],
+		"shops": ["빵집", "정육점", "맥주집", "카페", "약국", "서점", "마트", "케밥", "자전거가게", "꽃집"]
 	},
 	"이탈리아":
 	{
@@ -178,7 +181,8 @@ const COUNTRY := {
 		"roofs": ["c0603a", "c87048", "a8503a"],
 		"walls": ["e9b87a", "d9905f", "f0d9a8", "e6c6a2", "c97f5a"],
 		"sky": "warm",
-		"marks": ["cathedral", "tower"]
+		"marks": ["cathedral", "tower"],
+		"shops": ["피자", "젤라토", "카페", "빵집", "약국", "치즈가게", "파스타", "옷가게", "신발가게", "와인가게"]
 	},
 	"프랑스":
 	{
@@ -187,7 +191,8 @@ const COUNTRY := {
 		"roofs": ["5a6478", "4f5a6b", "a8603a"],
 		"walls": ["efe6d2", "e6dcc4", "f4efe4", "d9cdb4"],
 		"sky": "mild",
-		"marks": ["cathedral", "hall"]
+		"marks": ["cathedral", "hall"],
+		"shops": ["빵집", "카페", "치즈가게", "약국", "정육점", "꽃집", "서점", "와인가게", "옷가게", "과자점"]
 	},
 	"포르투갈":
 	{
@@ -196,7 +201,8 @@ const COUNTRY := {
 		"roofs": ["c8603a", "d27a4a", "b8503a"],
 		"walls": ["f2d16b", "e88a6a", "f5ecd7", "8cc2d6", "e9b4c4"],
 		"sky": "warm",
-		"marks": ["cathedral", "tower"]
+		"marks": ["cathedral", "tower"],
+		"shops": ["카페", "빵집", "타르트", "생선가게", "약국", "와인가게", "타일가게", "옷가게", "과일가게", "식당"]
 	},
 	"네덜란드":
 	{
@@ -205,7 +211,8 @@ const COUNTRY := {
 		"roofs": ["8a3b2a", "4a4f5a", "9a5a3a"],
 		"walls": ["8a3b2a", "a4553a", "6b3a2a", "e8e2d6", "c2a68a"],
 		"sky": "grey",
-		"marks": ["hall", "market"]
+		"marks": ["hall", "market"],
+		"shops": ["치즈가게", "자전거가게", "카페", "빵집", "꽃집", "약국", "감자튀김", "서점", "마트", "옷가게"]
 	},
 	"터키":
 	{
@@ -214,7 +221,8 @@ const COUNTRY := {
 		"roofs": ["b8503a", "c8703a", "8a4b3a"],
 		"walls": ["e9c48a", "d98c5f", "f2e2c4", "c7d3b0", "e6b8a2"],
 		"sky": "warm",
-		"marks": ["mosque", "bazaar"]
+		"marks": ["mosque", "bazaar"],
+		"shops": ["케밥", "찻집", "시미트", "바클라바", "향신료", "양탄자", "카페", "약국", "이발소", "과일가게", "보석가게", "로쿰"]
 	},
 }
 const SKIES := {
@@ -223,8 +231,12 @@ const SKIES := {
 	"mild":
 	{"sky": "7ab4e0", "horizon": "dcebf2", "sun": "fff2e0", "fog": 0.0025, "sun_pitch": -45.0},
 	"grey":
-	{"sky": "9fb0c2", "horizon": "d4d9de", "sun": "e6ebf0", "fog": 0.0042, "sun_pitch": -35.0},
+	{"sky": "9fb0c2", "horizon": "d4d9de", "sun": "e6ebf0", "fog": 0.003, "sun_pitch": -35.0},
 }
+## 가게 종류 (나라 목록이 없을 때). 나라별은 COUNTRY.shops
+const SHOPS := [
+	"카페", "빵집", "약국", "꽃집", "서점", "안경점", "미용실", "세탁소", "마트", "피자", "옷가게", "신발가게", "정육점", "과일가게"
+]
 const FINES := {
 	"speeding": 100_000, "red_light": 150_000, "accident": 300_000, "pedestrian": 1_000_000
 }
@@ -449,7 +461,7 @@ const HAND := {
 				"sky": "9aaabb",
 				"horizon": "d2d6da",
 				"sun": "e4e8ee",
-				"fog": 0.0045,
+				"fog": 0.0032,
 				"sun_pitch": -32.0
 			},
 			"clothing":

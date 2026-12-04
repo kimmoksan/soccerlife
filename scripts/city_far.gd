@@ -8,6 +8,7 @@ const CityDraw := preload("res://scripts/city_draw.gd")
 const Batch := preload("res://scripts/city_batch.gd")
 const TILE := 256.0
 const TERRAIN_CELL := 16.0
+const SINK := 0.15  # 지형을 살짝 내려 비탈에서도 길·인도 판이 땅에 안 묻히게
 const WATER_TILE := 32.0
 const PIECE := 14.0  # 비탈·휜 길은 이 길이로 잘라 땅을 따라간다
 
@@ -25,7 +26,7 @@ static func terrain(c: Node3D) -> void:
 		for x in n:
 			var p := Vector2(x * TERRAIN_CELL - off, z * TERRAIN_CELL - off)
 			var w: Vector2 = gen.warp(p)
-			vs[z * n + x] = Vector3(w.x, gen.height(p), w.y)
+			vs[z * n + x] = Vector3(w.x, gen.height(p) - SINK, w.y)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for v in vs:
