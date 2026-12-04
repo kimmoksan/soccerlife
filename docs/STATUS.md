@@ -35,11 +35,12 @@
 - 커밋 전 포맷: `gdformat scripts tests` (설치 `pip install "gdtoolkit==4.*"`), 린트 `gdlint scripts tests`
 - 게임 안 F3: FPS·프레임타임 (godot-debug-menu). 사용 중인 오픈소스는 `docs/THIRD_PARTY.md`
 - Godot **4.7** 설치 후 이 폴더를 열고 F5
-- 테스트: `godot --headless --path . --script res://tests/test_career.gd` → `career tests: OK`, `test_city.gd` → `city tests: OK`
+- 테스트: `powershell -NoProfile -File tools/run_godot.ps1 --headless --path . --script res://tests/test_career.gd` → `career tests: OK`, `test_city.gd` → `city tests: OK`
 - 경기 테스트: `test_match.gd` → `match tests: OK` (결정성·골·스로인·오프사이드·90분 성능 상한)
-- 실험실: `godot --headless --path . --script res://tools/match_lab.gd -- --seeds=6 --situation=full|corner|goal_kick` → `user://match_lab.json/.csv`
-- 경기 관전 캡처: `godot --path . --position -10000,-10000 res://scenes/match_view.tscn -- --skip=120 --capture --out=경로.png` (키 1 영향 맵 / 2 목표 / 3 패스 후보)
-- 캡처: `godot --path . --position -10000,-10000 -- --style=sd --spawn=x,z --look=x,z --capture --out=경로.png`
+- 실험실: `powershell -NoProfile -File tools/run_godot.ps1 --headless --path . --script res://tools/match_lab.gd ++ --seeds=6 --situation=full|corner|goal_kick` → `user://match_lab.json/.csv`
+- 경기 관전 캡처: `powershell -NoProfile -File tools/run_godot.ps1 --path . --position -10000,-10000 res://scenes/match_view.tscn ++ --skip=120 --capture --out=경로.png` (키 1 영향 맵 / 2 목표 / 3 패스 후보)
+- 캡처: `powershell -NoProfile -File tools/run_godot.ps1 --path . --position -10000,-10000 ++ --style=sd --spawn=x,z --look=x,z --capture --out=경로.png`
+- Godot 사용자 인자 구분자는 `--` 대신 **`++`** (PowerShell이 `--`를 자기 인자 끝으로 처리해서 실패함)
 
 ## 진행 중 (2026-12-04 기준)
 | 작업 | 브랜치 | 상태 |
