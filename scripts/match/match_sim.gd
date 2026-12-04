@@ -1771,6 +1771,29 @@ func _body() -> void:
 		p.x = clampf(p.x, -HL - 3.0, HL + 3.0)
 		p.y = clampf(p.y, -HW - 3.0, HW + 3.0)
 		pos[i] = p
+	_collide()
+
+
+## 상대끼리 몸 충돌: 0.75m(몸 두 개) 안이면 밀어내고 서로 다가가는 속도는 없앤다.
+## 전엔 상대 몸을 그냥 통과해서, 공 가진 선수가 수비를 뚫고 걸어 들어갔다. 돌파에 진 수비(tackle_cd)는 공 가진 선수를 못 막는다.
+func _collide() -> void:
+	for i in 11:
+		for j in range(11, 22):
+			var d := pos[j] - pos[i]
+			var dd := d.length_squared()
+			if dd >= 0.5625 or dd < 1e-6:
+				continue
+			if (owner == i and tackle_cd[j] > tick) or (owner == j and tackle_cd[i] > tick):
+				continue
+			var l := sqrt(dd)
+			var nrm := d / l
+			var push := (0.75 - l) * 0.5
+			pos[i] -= nrm * push
+			pos[j] += nrm * push
+			var rel := (vel[i] - vel[j]).dot(nrm)
+			if rel > 0.0:
+				vel[i] -= nrm * rel * 0.5
+				vel[j] += nrm * rel * 0.5
 
 
 # ---------------------------------------------------------------- 공 (60Hz)
