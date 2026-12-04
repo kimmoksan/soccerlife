@@ -27,6 +27,8 @@
 - 도시(`docs/CITY.md`): `city_defs.gd`(도시 정의 데이터) → `city_gen.gd`(배치) → `city.gd`(원경 상시 + 128m 청크 스트리밍, 행인, 차·법규, 빠른 이동, 실내 연결) · `traffic.gd`(차선·신호·시간대 교통) · `car.gd`(VehicleBody3D) · `interiors.gd`(가게 심리스·페이드 실내). 기준 도시는 임시 리스본
 - `scripts/career.gd` · `season.gd` · `competition.gd` · `world_db.gd`: 실제 8개국(잉글랜드·스페인·독일·이탈리아·프랑스·포르투갈·네덜란드·터키) 실제 도시 × 1·2부 12팀(192팀, 가상 구단명), 승강, 오로라 컵/메리디안 컵, 국내 컵, 명성·경질·제의, 여름 휴식기·이적 창
 - `scripts/player.gd`: 3인칭 이동 / `shaders/`: 툰·외곽선·잉크
+- `scripts/match/`: 경기 시뮬 코어 1단계 (TACTICS §6) — `match_sim.gd`(고정 60Hz·시드 결정성, 팀 두뇌 3Hz/선수 두뇌 10·4Hz, 공 물리, 조향, 오프사이드·라인아웃·코너·골킥·프리킥·PK, 국면 판정, 앵커+역할 오프셋, 공 소유 판단, xG), `match_influence.gd`(2m 영향 맵), `match_tactics.gd`(프리셋 7개·역할 약 35개 임시), `match_squad.gd`(임시 선수 생성), `match_view.gd` + `scenes/match_view.tscn`(관전·디버그 오버레이)
+- `tools/match_lab.gd`: 대량 시뮬 실험실 (전술 A×B×상황×시드 → CSV/JSON)
 - 3D는 전부 임시 도형. 모델은 Tripo GLB로 교체 예정 (SPEC 5장 규칙)
 
 ## 실행 · 확인
@@ -34,6 +36,9 @@
 - 게임 안 F3: FPS·프레임타임 (godot-debug-menu). 사용 중인 오픈소스는 `docs/THIRD_PARTY.md`
 - Godot **4.7** 설치 후 이 폴더를 열고 F5
 - 테스트: `godot --headless --path . --script res://tests/test_career.gd` → `career tests: OK`, `test_city.gd` → `city tests: OK`
+- 경기 테스트: `test_match.gd` → `match tests: OK` (결정성·골·스로인·오프사이드·90분 성능 상한)
+- 실험실: `godot --headless --path . --script res://tools/match_lab.gd -- --seeds=6 --situation=full|corner|goal_kick` → `user://match_lab.json/.csv`
+- 경기 관전 캡처: `godot --path . --position -10000,-10000 res://scenes/match_view.tscn -- --skip=120 --capture --out=경로.png` (키 1 영향 맵 / 2 목표 / 3 패스 후보)
 - 캡처: `godot --path . --position -10000,-10000 -- --style=sd --spawn=x,z --look=x,z --capture --out=경로.png`
 
 ## 다음 할 일
