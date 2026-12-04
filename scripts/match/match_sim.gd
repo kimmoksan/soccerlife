@@ -106,6 +106,10 @@ var search_off := PackedVector2Array()
 var energy := PackedFloat32Array()  # 체력 0~1 (뛰는 만큼 줄고 걸을 때 조금 회복)
 var drain_k := PackedFloat32Array()
 var hi_load := PackedFloat32Array()  # 누적 고강도 부하 Σ(속도-3)²·dt (체력 보정·지표용)
+## 공격 진행 추적 (참을성): 이번 소유에서 가장 멀리 간 공 위치와 그때 틱
+var seq_best := PackedFloat32Array([0.0, 0.0])
+var seq_prog := PackedInt32Array([0, 0])
+var seq_from := PackedInt32Array([-1, -1])
 var otl_live := false  # 날아가는 공이 라인 뒤 넘기기인가
 var run_until := PackedInt32Array()  # 주고 달리기 끝나는 틱
 var run_tgt := PackedVector2Array()
@@ -634,6 +638,14 @@ func _team_brain(t: int) -> void:
 	var rel_ax: float = axes[t][3]
 	var since := tick - poss_tick
 	var has := poss_team == t
+	if has:
+		if seq_from[t] != poss_tick:
+			seq_from[t] = poss_tick
+			seq_best[t] = bu
+			seq_prog[t] = tick
+		elif bu > seq_best[t] + 8.0:
+			seq_best[t] = bu
+			seq_prog[t] = tick
 	# 국면 판정 (LimboAI HSM 자리)
 	var ph: int
 	if restart != Restart.NONE:
@@ -952,7 +964,7 @@ func _space_search(i: int, a: Vector2, r: Array) -> Vector2:
 		return a + search_off[i]
 	var t := team[i]
 	var d := dirs[t]
-	var free: float = r[MatchTactics.FREE] * (0.7 + 0.6 * axes[t][3])
+	var free: float = r[MatchTactics.FREE] * (0.7 + 0.6 * axes[t][3]) * (1.5 - 0.5 * patience(t))
 	var b := ball2()
 	var best := a
 	var best_s := -1e9
@@ -1042,13 +1054,14 @@ func _on_ball(i: int) -> void:
 	var poss_ax: float = axes[t][0]
 	var r: Array = role[i]
 	var cu := to_u(t, p)
-	var alpha := 1.0 + 2.0 * poss_ax
+	var calm := patience(t)
+	var alpha := 1.0 + 2.0 * poss_ax * calm
 	var direct := 0.04 + 0.2 * (1.0 - poss_ax)
 	if phase[t] == Phase.TRANS_WIN:
 		# 막 뺏은 순간: 상대가 정리 안 됐을 때 앞으로 (역습 철학일수록 강하게)
 		direct *= 1.5 + 1.5 * (1.0 - poss_ax)
 	var loss_cost := 0.06 * (1.0 - cu / 105.0) + 0.01
-	var keepv := 0.03 * poss_ax  # 소유를 이어 가는 가치 (점유 철학일수록)
+	var keepv := 0.03 * poss_ax * calm  # 소유를 이어 가는 가치 (점유 철학일수록)
 	var temp := 0.03 * (1.0 - a_decide[i]) + 0.004
 	var best_u := -1e9
 	var best_kind := 0  # 0 보유, 1 드리블, 2 패스, 3 슈팅
@@ -1179,6 +1192,14 @@ func _on_ball(i: int) -> void:
 				best_rcv = k
 				best_loft = true
 				best_otl = true
+	if prof_on:  # 판단 분포 계측: 팀_구역(0~2)_종류
+		var zk := (
+			"dec_%d_%d_%d" % [t, clampi(int(cu / 35.0), 0, 2), best_kind + (4 if best_otl else 0)]
+		)
+		prof[zk] = prof.get(zk, 0) + 1
+		if best_kind == 2:
+			var pk := "pdu_%d_%d" % [t, clampi(int(cu / 35.0), 0, 2)]
+			prof[pk] = prof.get(pk, 0.0) + (to_u(t, best_tgt) - cu)
 	var hold := lerpf(0.45, 0.9, poss_ax) * (1.0 - 0.6 * press_now)
 	decide_at[i] = tick + int(hold * HZ)
 	match best_kind:
@@ -1218,6 +1239,15 @@ func _give_and_go(i: int, aim: Vector2, loft: bool, press: float) -> void:
 		v += 8.0 * (-signf(v) if absf(v) > 12.0 else (1.0 if rng.randf() < 0.5 else -1.0))
 	run_tgt[i] = to_world(t, tu, clampf(v, -30.0, 30.0))
 	run_until[i] = tick + int(1.6 * HZ)
+
+
+## 참을성 1→0.3: 공격이 8초 넘게 전진 못 하면 위험 회피가 풀리고 템포를 올린다 (메마른 점유 방지)
+## 임시 결정: 8초 뒤부터 20초에 걸쳐 풀림. 실측 소유 시퀀스 길이로 다시 맞춘다
+func patience(t: int) -> float:
+	if poss_team != t or seq_from[t] != poss_tick:
+		return 1.0
+	var stale := (tick - seq_prog[t]) / float(HZ)
+	return clampf(1.0 - (stale - 8.0) / 20.0, 0.3, 1.0)
 
 
 ## 실제 슈팅 xG: 위치 + 주변 수비 + GK가 각을 좁혔나
@@ -1423,9 +1453,13 @@ func _try_tackle(i: int) -> void:
 	# 붙었다고 매번 들어가지 않는다: 압박 성향·골문 근처일수록 자주 (나머지는 지연·견제)
 	if rng.randf() > 0.06 + 0.14 * press_ax + (0.2 if near_goal else 0.0):
 		return
-	var p_win := clampf(0.32 + 0.45 * (a_tackle[i] - a_drib[v]), 0.08, 0.75)
+	_tackle_resolve(i, v, clampf(0.32 + 0.45 * (a_tackle[i] - a_drib[v]), 0.08, 0.75), 0.1)
+
+
+func _tackle_resolve(i: int, v: int, p_win: float, foul_base: float) -> void:
+	var t := team[i]
 	var r := rng.randf()
-	var p_foul := 0.1 + 0.08 * a_aggr[i]
+	var p_foul := foul_base + 0.08 * a_aggr[i]
 	st.tackles[t] += 1
 	if to_u(1 - t, pos[v]) < 63.0:
 		st.def_actions[t] += 1
