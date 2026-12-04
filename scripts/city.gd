@@ -30,7 +30,6 @@ const AVENUE_SIDE := CityGen.AVENUE_RH + 1.5  # 큰길 중심 → 인도
 const BRIDGE_Y := 0.05  # 다리 상판 = 물가 길 높이 (차가 턱 없이 올라감)
 const WATER_Y := -0.3
 const INTERIOR_POS := Vector3(6000, 0, 6000)  # 페이드 실내를 짓는 곳 (도시 밖, 월드 좌표)
-const SHOPS := CityChunk.SHOPS
 const SHIRTS := ["e86a5c", "4aa3df", "f2c14e", "7bc47f", "b58bd6", "f5f5f0", "38404f", "e99a5a"]
 ## 시간대별 비율(0~23시): 출퇴근에 높고 새벽에 낮다
 const TRAFFIC_CURVE := [
@@ -456,6 +455,12 @@ func face(l: Dictionary) -> Transform3D:
 	)
 
 
+func shop_name(l: Dictionary) -> String:
+	## 가게 종류 (나라마다 다름: COUNTRY.shops)
+	var shops: Array = CityDefs.country_of(def).get("shops", CityDefs.SHOPS)
+	return shops[l.seed % shops.size()]
+
+
 func lot_width(l: Dictionary) -> float:
 	return l.r.size.x if absf(l.front.y) > 0.5 else l.r.size.y
 
@@ -555,11 +560,7 @@ func _update_target(world_p: Vector3) -> void:
 							bd = d
 							best = {"kind": "door", "lot": k, "text": "[E]  들어가기"}
 					elif l.enter == "seamless" and l.r.grow(-0.6).has_point(Vector2(p.x, p.z)):
-						best = {
-							"kind": "shop",
-							"lot": k,
-							"text": "[E]  %s 둘러보기" % SHOPS[l.seed % SHOPS.size()]
-						}
+						best = {"kind": "shop", "lot": k, "text": "[E]  %s 둘러보기" % shop_name(l)}
 		if world_p.distance_to(car.position) < 4.0:
 			best = {"kind": "car", "text": "[F]  운전하기   ·   [T] 빠른 이동"}
 	if driving:
@@ -583,8 +584,8 @@ func _use_target() -> void:
 			_fade_do(_exit_interior)
 		"shop":
 			var l: Dictionary = gen.lots[target.lot]
-			entered.emit("shop", {"lot": target.lot, "name": SHOPS[l.seed % SHOPS.size()]})
-			main._toast("%s — 아직 물건이 없다 (소비 시스템 연결 예정)" % SHOPS[l.seed % SHOPS.size()])
+			entered.emit("shop", {"lot": target.lot, "name": shop_name(l)})
+			main._toast("%s — 아직 물건이 없다 (소비 시스템 연결 예정)" % shop_name(l))
 
 
 func _enter_interior(l: Dictionary) -> void:
@@ -832,6 +833,20 @@ func _start_modes() -> void:
 	var args := OS.get_cmdline_user_args()
 	if "--capture" in args or "--perf" in args:
 		main._close_dialog()  # 캡처·측정 때는 시작 구단 고르기 창을 닫는다
+	for a in args:
+		if a.begins_with("--spawn="):  # 캡처용: 가장 가까운 교차로에 선다 (건물 안에 서지 않게, 휜 자리·언덕 높이)
+			var nd: Vector2 = gen.nodes[gen.nearest_node(Vector2(_spawn.x, _spawn.z))]
+			main.player.position = to_world(ground(Vector3(nd.x, 0, nd.y))) + Vector3(0, 1, 0)
+		elif a.begins_with("--look="):
+			var xz := a.substr(7).split(",")
+			var d: Vector3 = to_world(Vector3(float(xz[0]), 0, float(xz[1]))) - main.player.position
+			main.cam_pivot.rotation.y = atan2(-d.x, -d.z)
+			main.player.rotation.y = main.cam_pivot.rotation.y
+		elif a.begins_with("--cam="):  # 캡처용 카메라: 거리,내려다보는 각도(도)
+			var dp := a.substr(6).split(",")
+			main.cam_arm.spring_length = float(dp[0])
+			main.cam_arm.collision_mask = 0  # 높은 카메라가 건물에 걸려 당겨지지 않게
+			main.cam_pivot.rotation.x = deg_to_rad(-float(dp[1]))
 	for a in args:
 		if a.begins_with("--city-cap="):
 			match a.substr(11):

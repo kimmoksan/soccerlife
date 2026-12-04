@@ -272,9 +272,6 @@ func _cells() -> void:
 			for pr in def.parks:  # 공원은 통째로 (작은 길 없음)
 				if pr.has_point(c):
 					street = 0.0
-			for m in def.landmarks:  # 작은 길 간격보다 큰 랜드마크가 있으면 이 cell 은 작은 길 없음
-				if r.has_point(m.pos) and maxf(m.size.x, m.size.z) > street - 14:
-					street = 0.0
 			var pattern: String = dd.get("roads", def.identity.roads)
 			col.append(
 				{
@@ -316,7 +313,13 @@ func _line_hits_reserved(vertical: bool, v: float, r: Rect2) -> bool:
 		if vertical
 		else Rect2(r.position.x, v - 5, r.size.x, 10)
 	)
-	return _hits_reserved(line)
+	if _hits_reserved(line):
+		return true
+	for m in def.landmarks:  # 랜드마크를 가로지르는 작은 길만 뺀다 (cell 전체를 비우면 속 빈 큰 블록이 됨)
+		var mr := Rect2(m.pos - Vector2(m.size.x, m.size.z) / 2, Vector2(m.size.x, m.size.z))
+		if mr.grow(8).intersects(line):
+			return true
+	return false
 
 
 func _cell(i: int, j: int) -> Dictionary:
