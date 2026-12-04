@@ -38,7 +38,8 @@ func check_ranges(db, label: String) -> void:
 			and db.pos_skill[i * PlayerDB.NP + db.main_pos[i]] >= 90
 			and db.nation[i] < Names.NATIONS.size()
 			and (db.nation2[i] == 255 or db.nation2[i] != db.nation[i])
-			and db.looks[i * 4] <= 5
+			and db.looks[i * PlayerDB.LOOKS] <= 9
+			and db.looks[i * PlayerDB.LOOKS + PlayerDB.Look.BUILD] <= 4
 			and db.foot[i] <= 2
 			and db.best_role[i] < Defs.ROLES.size()
 			and (db.club[i] >= 0) == (db.squad[i] != PlayerDB.Squad.FREE)
@@ -196,6 +197,54 @@ func _init() -> void:
 	check(nations.size() >= 35, "nationalities mixed (35+)")
 	check(dual > n * 0.05 and dual < n * 0.15, "dual nationality ~10%")
 	check(home > first_n * 0.4 and home < first_n * 0.65, "home nationals ~50% of first team")
+
+	# 외모 분포: 어느 한 값으로 쏠리지 않음 (피부·혈통·얼굴·눈·머리색·헤어·수염·체격, 키 폭)
+	var look_max := [9, Names.HER_KEYS.size() - 1, 15, 5, 7, 23, 7, 4]
+	var look_min_share := [0.02, 0.005, 0.03, 0.01, 0.001, 0.02, 0.01, 0.04]
+	var look_max_share := [0.3, 0.6, 0.1, 0.5, 0.45, 0.15, 0.42, 0.4]
+	for k in PlayerDB.LOOKS:
+		var hist := []
+		hist.resize(look_max[k] + 1)
+		hist.fill(0)
+		for i in n:
+			hist[db.looks[i * PlayerDB.LOOKS + k]] += 1
+		var lo_s: float = hist.min() / float(n)
+		var hi_s: float = hist.max() / float(n)
+		check(
+			lo_s >= look_min_share[k] and hi_s <= look_max_share[k],
+			"look %d spread (min %.3f, max %.3f)" % [k, lo_s, hi_s]
+		)
+	var hsum := 0.0
+	var hsq := 0.0
+	for i in n:
+		hsum += db.height[i]
+		hsq += db.height[i] * db.height[i]
+	var hsd := sqrt(hsq / n - pow(hsum / n, 2))
+	print("height mean %.1f sd %.1f" % [hsum / n, hsd])
+	check(hsd >= 5.0, "heights vary (sd %.1f)" % hsd)
+	# 국적과 외모·이름이 한 틀이 아님: 프랑스 국적 안에 혈통 3개 이상(각 5%+), 이름 언어가 나라 언어와 다른 선수 5%+
+	var fr_her := {}
+	var fr_n := 0
+	var mixed_name := 0
+	for i in n:
+		var code: int = db.name_code[i]
+		var lf: String = Names.LANG_KEYS[code >> 23 & 31]
+		var ll: String = Names.LANG_KEYS[code >> 18 & 31]
+		var nl: Array = Names.NATIONS[db.nation[i]].lang
+		if not (lf in nl and ll in nl):
+			mixed_name += 1
+		if db.nation[i] == 4:
+			fr_n += 1
+			var hk: int = db.looks[i * PlayerDB.LOOKS + PlayerDB.Look.HERITAGE]
+			fr_her[hk] = fr_her.get(hk, 0) + 1
+	var fr_big := 0
+	for hk in fr_her:
+		fr_big += 1 if fr_her[hk] > fr_n * 0.05 else 0
+	print(
+		"immigrant-background names %.1f%%, France heritages %d" % [mixed_name * 100.0 / n, fr_big]
+	)
+	check(fr_big >= 3, "France: 3+ heritages")
+	check(mixed_name > n * 0.05, "names mix languages (immigrant backgrounds)")
 
 	# 시즌 넘김 5번: 시간, 인원 유지, 스쿼드 규칙, 전력이 세계 전체로 오르내리지 않음
 	var max_ms := 0.0
