@@ -92,6 +92,12 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	# soccerlife 수정: 헤드리스(테스트·실험실)에선 정보 스레드를 안 띄운다.
+	# 렌더링 서버 조회 스레드가 끝나지 않아 종료 때 wait_to_finish()에서 프로세스가 멈췄다.
+	if DisplayServer.get_name() == "headless":
+		set_process(false)
+		set_process_input(false)
+		return
 	fps_graph.draw.connect(_fps_graph_draw)
 	total_graph.draw.connect(_total_graph_draw)
 	cpu_graph.draw.connect(_cpu_graph_draw)
@@ -141,7 +147,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _exit_tree() -> void:
-	thread.wait_to_finish()
+	if thread.is_started():
+		thread.wait_to_finish()
 
 
 ## Update hardware information label (this can change at runtime based on window
