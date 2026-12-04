@@ -25,6 +25,7 @@ const Interiors := preload("res://scripts/interiors.gd")
 const DEFAULT_CITY := "이스탄불"  # 기준 도시 (무직일 때 보여줄 도시)
 const LOAD_R := 300.0
 const UNLOAD_R := 400.0
+const CHUNK_BUDGET_MS := 4.0  # 청크 짓기에 한 프레임에 쓰는 시간
 const SHELL_R := 55.0
 const BRIDGE_Y := 0.05  # 다리 상판 = 물가 길 높이 (차가 턱 없이 올라감)
 const WATER_Y := -0.3
@@ -76,6 +77,7 @@ var car: Car
 var driving := false
 var chunks := {}  # Vector2i → Node3D
 var load_queue: Array = []
+var _building := false  # 나눠 짓는 청크가 있으면 다음 청크는 기다린다
 var shells := {}  # lot id → Node3D
 var interior: Node3D
 var interior_back := Vector3.ZERO
@@ -218,10 +220,10 @@ func _process(delta: float) -> void:
 		_update_shells(player_pos())
 		_update_target(player_pos())
 		_check_moved()
-	if not load_queue.is_empty():  # 한 프레임에 한 청크씩 (끊김 방지)
+	if not load_queue.is_empty() and not _building:  # 한 번에 한 청크, 프레임마다 조금씩 (끊김 방지)
 		var key: Vector2i = load_queue.pop_front()
 		if not chunks.has(key):
-			_build_chunk(key)
+			_stream_chunk(key)
 	CityLife.step(self, delta, p)
 	CityLife.transit_step(self, delta)
 	if driving:
@@ -437,9 +439,24 @@ func _stream(p: Vector3, now: bool) -> void:
 
 
 func _build_chunk(key: Vector2i) -> void:
+	## 처음 로드: 한 번에 다 짓는다
 	var t0 := Time.get_ticks_usec()
-	chunks[key] = CityChunk.build(self, key)
+	chunks[key] = Node3D.new()
+	CityChunk.build(self, key, chunks[key])
 	stats.chunk_ms_max = maxf(stats.get("chunk_ms_max", 0.0), (Time.get_ticks_usec() - t0) / 1000.0)
+
+
+func _stream_chunk(key: Vector2i) -> void:
+	## 달리는 중: 프레임마다 CHUNK_BUDGET_MS 만큼씩 나눠 짓는다
+	chunks[key] = Node3D.new()
+	_building = true
+	await CityChunk.build(self, key, chunks[key], CHUNK_BUDGET_MS)
+	_building = false
+
+
+func note_slice(t0: int) -> void:
+	## 청크 짓기가 한 프레임에 쓴 시간 (끊김 지표)
+	stats.slice_ms_max = maxf(stats.get("slice_ms_max", 0.0), (Time.get_ticks_usec() - t0) / 1000.0)
 
 
 # ---------- 실내: 가게 심리스 / 나머지 페이드 ----------
@@ -841,14 +858,15 @@ func _perf() -> void:
 			% [city_name, gen.lots.size(), gen.roads.size(), gen.nodes.size()]
 		),
 		(
-			"build_ms %.0f (gen %.0f, far %.0f, chunks %.0f x%d)  chunk_ms_max %.1f"
+			"build_ms %.0f (gen %.0f, far %.0f, chunks %.0f x%d)  chunk_ms_max %.1f  slice_ms_max %.1f"
 			% [
 				stats.build_ms,
 				stats.gen_ms,
 				stats.far_ms,
 				stats.chunks_ms,
 				stats.chunks,
-				stats.chunk_ms_max
+				stats.chunk_ms_max,
+				stats.get("slice_ms_max", 0.0)
 			]
 		),
 		(

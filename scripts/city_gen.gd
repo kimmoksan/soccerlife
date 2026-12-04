@@ -23,6 +23,8 @@ const DGRID := 12.0  # 구역 지도 칸
 const SNAP := 3.0  # 이 안의 노드는 같은 노드
 const PIECE := 36.0  # 큰길 꺾은선을 이 길이로 나눠 굽힌다
 const EHASH := 48.0  # 간선 해시 칸
+const RCELL := 16.0  # 부지 검사용 길 해시 칸
+const STEP := 2.5  # 부지를 못 놓으면 길 따라 이만큼 가서 다시
 const LHASH := 32.0  # 부지 해시 칸
 const SMALL_BRIDGE := 26.0  # 이보다 짧은 물(운하·개울)은 작은 길도 다리로 건넌다
 
@@ -54,6 +56,7 @@ var chunk_marks := {}
 var chunk_parks := {}
 var _alive: Array = []  # 만드는 중 간선 살아 있음
 var _ehash := {}  # Vector2i → [간선 id]
+var _rcell := {}  # Vector2i → PackedInt32Array 간선 id (부지 배치 중에만)
 var _nhash := {}  # Vector2i → [노드 id] (만드는 중)
 var _adj := {}  # Vector2i(작은 id, 큰 id) → 간선 id (중복 방지)
 var _lhash := {}  # Vector2i → [부지 id]
@@ -63,6 +66,7 @@ var _rhalf := PackedVector2Array()  # (반길이, 반폭)
 var _lc := PackedVector2Array()  # 부지 중심·축·반크기
 var _lu := PackedVector2Array()
 var _lh := PackedVector2Array()
+var _lmax := 0.0  # 가장 큰 부지의 반대각선 (점 질의 범위)
 var _wmask := PackedByteArray()  # 4m 지도: 1 = 물, 2 = 작은 길 금지(랜드마크·공원·장소)
 var _wn := 0
 var _dgrid := PackedByteArray()  # 12m 구역 지도
@@ -230,6 +234,21 @@ func lot_rect(l: Dictionary) -> Rect2:
 	var hx: float = absf(l.u.x) * l.w / 2 + absf(l.u.y) * l.d / 2
 	var hz: float = absf(l.u.y) * l.w / 2 + absf(l.u.x) * l.d / 2
 	return Rect2(l.c - Vector2(hx, hz), Vector2(hx, hz) * 2)
+
+
+func on_lot(p: Vector2, margin := 0.0) -> bool:
+	## p 가 어떤 건물 부지 안(margin 만큼 넓혀)인지. 부지 해시로 근처만 본다
+	var n := ceili((_lmax + margin) / LHASH)
+	var key := Vector2i((p / LHASH).floor())
+	for dx in range(-n, n + 1):
+		for dz in range(-n, n + 1):
+			for o in _lhash.get(key + Vector2i(dx, dz), []):
+				var q: Vector2 = p - _lc[o]
+				var u := _lu[o]
+				var h := _lh[o]
+				if absf(q.dot(u)) <= h.x + margin and absf(q.x * -u.y + q.y * u.x) <= h.y + margin:
+					return true
+	return false
 
 
 static func lot_has(l: Dictionary, p: Vector2, margin := 0.0) -> bool:
@@ -418,28 +437,33 @@ func _district_grid() -> void:
 	## 노이즈 섞은 보로노이: 가장 가까운 씨앗점의 구역 (경계가 구불구불). 12m 지도로 미리 계산
 	_dn = int(def.size / DGRID) + 1
 	_dgrid.resize(_dn * _dn)
-	_dbox.clear()
-	for i in districts.size():
-		_dbox.append(Rect2())
-	var first := []
-	first.resize(districts.size())
-	first.fill(true)
+	var nd := districts.size()
+	var at := PackedVector2Array()
+	var wt := PackedFloat32Array()
+	var lo := PackedVector2Array()  # 구역별 칸 범위 (끝에 _dbox 로)
+	var hi := PackedVector2Array()
+	for dd in districts:
+		at.append(dd.at)
+		wt.append(dd.get("w", 1.0))
+		lo.append(Vector2.INF)
+		hi.append(-Vector2.INF)
 	for z in _dn:
 		for x in _dn:
 			var p := Vector2(x + 0.5, z + 0.5) * DGRID - Vector2(half, half)
 			var wob := _noise.get_noise_2d(p.x * 2.5 + 77.0, p.y * 2.5) * 110.0
 			var best := 0
 			var bd := INF
-			for i in districts.size():
-				var dd: Dictionary = districts[i]
-				var dist: float = p.distance_to(dd.at) * dd.get("w", 1.0) + wob * (1.0 if i % 2 == 0 else -1.0)
+			for i in nd:
+				var dist: float = p.distance_to(at[i]) * wt[i] + (wob if i % 2 == 0 else -wob)
 				if dist < bd:
 					bd = dist
 					best = i
 			_dgrid[z * _dn + x] = best
-			var cell := Rect2(p - Vector2.ONE * DGRID / 2, Vector2.ONE * DGRID)
-			_dbox[best] = cell if first[best] else _dbox[best].merge(cell)
-			first[best] = false
+			lo[best] = lo[best].min(p)
+			hi[best] = hi[best].max(p)
+	_dbox.clear()
+	for i in nd:
+		_dbox.append(Rect2(lo[i] - Vector2.ONE * DGRID / 2, hi[i] - lo[i] + Vector2.ONE * DGRID) if lo[i].x <= hi[i].x else Rect2())
 
 
 static func _subdivide(pts: Array, step: float) -> PackedVector2Array:
@@ -979,6 +1003,8 @@ func _same(a: int, b: int) -> bool:
 
 func _lots() -> void:
 	## 길(간선 줄) 양옆으로 부지를 줄지어 놓는다 (길 띠·다른 부지·물·공원·랜드마크와 안 겹칠 때만)
+	_build_rcell()
+	var zcache := {}  # 구역 양식 (길마다 새로 합치지 않게)
 	for way in _ways():
 		var e0: Dictionary = roads[way.edges[0]]
 		if e0.bridge:
@@ -998,7 +1024,9 @@ func _lots() -> void:
 			var mid_i := pts.size() / 2
 			var md := (pts[mini(mid_i, pts.size() - 1)] - pts[maxi(mid_i - 1, 0)]).normalized()
 			var dz: String = district(pts[mid_i] + Vector2(md.y, -md.x) * side * (e0.rh + e0.sw + 6)).zone
-			var z: Dictionary = CityDefs.zone(def, dz)
+			if not zcache.has(dz):
+				zcache[dz] = CityDefs.zone(def, dz)
+			var z: Dictionary = zcache[dz]
 			var depth := rng.randf_range(z.d[0], z.d[1])
 			var off: float = e0.rh + e0.sw + 0.3 + depth / 2
 			var t := t0
@@ -1015,32 +1043,44 @@ func _lots() -> void:
 				var dir := (pts[k + 1] - pts[k]) / maxf(acc[k + 1] - acc[k], 0.001)
 				var nrm: Vector2 = Vector2(dir.y, -dir.x) * side  # 길에서 부지 쪽
 				var c: Vector2 = pts[k] + dir * (tc - acc[k]) + nrm * off
-				if _lot_ok(c, dir, Vector2(w, depth) / 2, way.edges[k]):
+				var skip := _lot_ok(c, dir, Vector2(w, depth) / 2, way.edges[k])
+				if skip == 0.0:
 					_lot(c, w, depth, -nrm, dir, dz, z)
 					t += w + rng.randf_range(z.gap[0], z.gap[1])
 				else:
-					t += 2.5
+					t += skip
+	_rcell.clear()
 
 
-func _lot_ok(c: Vector2, u: Vector2, h: Vector2, own: int) -> bool:
+func _build_rcell() -> void:
+	## 부지 검사용 촘촘한 길 해시: 길 띠(차도+인도 폭 포함)가 지나는 RCELL 칸마다 간선 id
+	_rcell.clear()
+	for id in roads.size():
+		var e: Dictionary = roads[id]
+		var wd: float = e.rh + e.sw
+		var seen := {}
+		var n := maxi(1, ceili(e.len / (RCELL * 0.5)))
+		for i in n + 1:
+			var p: Vector2 = e.p0.lerp(e.p1, float(i) / n)
+			var lo := Vector2i(((p - Vector2.ONE * wd) / RCELL).floor())
+			var hi := Vector2i(((p + Vector2.ONE * wd) / RCELL).floor())
+			for x in range(lo.x, hi.x + 1):
+				for z in range(lo.y, hi.y + 1):
+					var k := Vector2i(x, z)
+					if not seen.has(k):
+						seen[k] = true
+						_rcell.get_or_add(k, PackedInt32Array()).append(id)
+
+
+func _lot_ok(c: Vector2, u: Vector2, h: Vector2, own: int) -> float:
+	## 0 = 놓을 수 있음. 아니면 길 따라 얼마나 더 가서 다시 볼지 (다른 부지에 걸리면 그 부지를 지나서)
 	var v := Vector2(-u.y, u.x)
 	var a := u * h.x
 	var b := v * h.y
 	if not (_free(c) and _free(c + a + b) and _free(c - a + b) and _free(c + a - b) and _free(c - a - b)):
-		return false
+		return STEP
 	var hr := h.length()
-	var lo := Vector2i(((c - Vector2.ONE * (hr + 8)) / EHASH).floor())
-	var hi := Vector2i(((c + Vector2.ONE * (hr + 8)) / EHASH).floor())
-	for x in range(lo.x, hi.x + 1):
-		for z in range(lo.y, hi.y + 1):
-			for k in _ehash.get(Vector2i(x, z), []):
-				if k == own:
-					continue
-				var rh2 := _rhalf[k]
-				if c.distance_squared_to(_rmid[k]) > (hr + rh2.x + rh2.y) ** 2:
-					continue
-				if obb_hit(c, u, h, _rmid[k], _rdir[k], rh2):
-					return false
+	# 다른 부지 먼저 (칸이 적고 자주 걸림 → 길 검사를 덜 한다)
 	var key := Vector2i((c / LHASH).floor())
 	for dx in range(-1, 2):
 		for dzz in range(-1, 2):
@@ -1049,12 +1089,30 @@ func _lot_ok(c: Vector2, u: Vector2, h: Vector2, own: int) -> bool:
 				if c.distance_squared_to(_lc[o]) > (hr + lh.x + lh.y) ** 2:
 					continue
 				if obb_hit(c, u, h, _lc[o], _lu[o], lh):
-					return false
+					var lu := _lu[o]
+					var far := (_lc[o] - c).dot(u) + absf(lu.dot(u)) * lh.x + absf(lu.x * -u.y + lu.y * u.x) * lh.y
+					return maxf(STEP, h.x + far)  # 막은 부지의 길 방향 끝까지 건너뛴다
+	var lo := Vector2i(((c - Vector2.ONE * hr) / RCELL).floor())
+	var hi := Vector2i(((c + Vector2.ONE * hr) / RCELL).floor())
+	for x in range(lo.x, hi.x + 1):
+		for z in range(lo.y, hi.y + 1):
+			for k in _rcell.get(Vector2i(x, z), PackedInt32Array()):
+				if k == own:
+					continue
+				var rh2 := _rhalf[k]
+				if c.distance_squared_to(_rmid[k]) > (hr + rh2.x + rh2.y) ** 2:
+					continue
+				if obb_hit(c, u, h, _rmid[k], _rdir[k], rh2):
+					var rd := _rdir[k]
+					if absf(rd.dot(u)) > 0.5:
+						return STEP  # 나란한 길(뒤쪽 길 등)은 조금씩 지나간다
+					var far := (_rmid[k] - c).dot(u) + absf(rd.dot(u)) * rh2.x + absf(rd.x * -u.y + rd.y * u.x) * rh2.y
+					return clampf(h.x + far, STEP, 30.0)  # 가로지르는 길은 건너편까지
 	for m in landmarks:
 		var mr: Rect2 = m.r.grow(3)
 		if c.distance_to(mr.get_center()) < hr + mr.size.length() / 2 and obb_hit(c, u, h, mr.get_center(), Vector2.RIGHT, mr.size / 2):
-			return false
-	return true
+			return STEP
+	return 0.0
 
 
 func _lot(c: Vector2, w: float, depth: float, front: Vector2, u: Vector2, zone: String, z: Dictionary) -> void:
@@ -1096,6 +1154,7 @@ func _lot(c: Vector2, w: float, depth: float, front: Vector2, u: Vector2, zone: 
 	_lc.append(c)
 	_lu.append(u)
 	_lh.append(Vector2(w, depth) * 0.5)
+	_lmax = maxf(_lmax, Vector2(w, depth).length() * 0.5)
 
 
 func _ferries() -> void:

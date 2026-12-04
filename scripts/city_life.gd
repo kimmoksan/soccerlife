@@ -29,6 +29,7 @@ const WALK_CURVE := [
 	0.15
 ]
 const MAX_WALKERS := 60
+const WALKER_VIEW := 80.0
 const BUSY := ["oldtown", "shop", "downtown"]  # 사람이 몰리는 구역 (행인을 여기 더 많이 둔다)
 const CROSS_P := 0.5  # 길 끝에서 건너편으로 건널 확률
 const RECOGNIZE_R := 5.0
@@ -41,6 +42,8 @@ static func init(c: Node3D) -> void:
 		var node: Node3D = c.main._make_chibi(
 			c, Vector3.ZERO, Color(clothes[i % clothes.size()]), Color(HAIRS[i % HAIRS.size()])
 		)
+		for g in node.find_children("*", "GeometryInstance3D", true, false):
+			g.visibility_range_end = WALKER_VIEW  # 멀리 있는 행인은 안 그린다 (한 명이 메시 7개라 드로우콜이 큼)
 		var w := {
 			"node": node,
 			"p": Vector3.ZERO,

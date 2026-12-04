@@ -7,11 +7,13 @@ const Traffic := preload("res://scripts/traffic.gd")
 const BRIGHT := ["e8505b", "f2a541", "3fa7d6", "59c3a5", "9b6cd1", "f6d55c", "ef7fb4"]
 
 
-static func build(c: Node3D, key: Vector2i) -> Node3D:
+static func build(c: Node3D, key: Vector2i, node: Node3D, budget_ms := INF) -> void:
+	## budget_ms: 한 프레임에 쓸 시간. 넘으면 다음 프레임으로 넘겨 이어 짓는다 (달리다 끊기지 않게).
+	## 무한이면 한 번에 다 짓는다 (처음 로드). 짓는 도중 청크가 내려지면 그만둔다.
 	var gen = c.gen
-	var node := Node3D.new()
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	c.add_child(node)
+	var clock := [Time.get_ticks_usec()]
 	var cr: Rect2 = gen.chunk_rect(key)
 	var crng := RandomNumberGenerator.new()
 	crng.seed = hash([c.def.seed, key])
@@ -19,13 +21,18 @@ static func build(c: Node3D, key: Vector2i) -> Node3D:
 	var detail := Batch.new()  # 창문·문·간판판
 	# obox: 외곽선 있는 작은 박스(차양·소품·주차 차) / trunk·crown: 나무 / pole: 가로등 기둥
 	var b := {"obox": Batch.new(), "trunk": Batch.new(), "crown": Batch.new(), "pole": Batch.new()}
-	var body := StaticBody3D.new()
-	node.add_child(body)
+	var body := StaticBody3D.new()  # 상자를 다 넣고 맨 끝에 붙인다 (붙은 몸에 넣으면 상자마다 0.2ms)
 	var occ_v := PackedVector3Array()
 	var occ_i := PackedInt32Array()
 	for k in gen.chunk_roads.get(key, []):
 		_road(c, gen.roads[k], cr, flat, b, body, crng)
+		if await _over(c, clock, budget_ms, node):
+			body.free()
+			return
 	for k in gen.chunk_lots.get(key, []):
+		if await _over(c, clock, budget_ms, node):
+			body.free()
+			return
 		var l: Dictionary = gen.lots[k]
 		_lot(c, l, node, detail, b.obox, crng)
 		var y0: float = l.top + l.fh if l.enter == "seamless" else l.base - 0.5
@@ -36,6 +43,9 @@ static func build(c: Node3D, key: Vector2i) -> Node3D:
 	for k in gen.chunk_parks.get(key, []):
 		_park(c, gen.parks[k], cr, flat, b, body, crng)
 	_yard_trees(c, cr, b, body, crng)
+	if await _over(c, clock, budget_ms, node):
+		body.free()
+		return
 	for k in gen.chunk_marks.get(key, []):
 		var m: Dictionary = gen.landmarks[k]
 		var mr: Rect2 = m.r
@@ -77,13 +87,25 @@ static func build(c: Node3D, key: Vector2i) -> Node3D:
 	c.mmi(node, c.cyl(0.18, 0.26, 2.4), b.trunk, c.inst_mat(true, false), 260.0)
 	c.mmi(node, c.sphere(1.4, 2.6), b.crown, c.inst_mat(true, false), 300.0)
 	c.mmi(node, c.cyl(0.07, 0.09, 4.4), b.pole, c.inst_mat(true, false), 160.0, false)
+	node.add_child(body)
 	if not occ_v.is_empty():
 		var occ := ArrayOccluder3D.new()
 		occ.set_arrays(occ_v, occ_i)
 		var oi := OccluderInstance3D.new()
 		oi.occluder = occ
 		node.add_child(oi)
-	return node
+	if budget_ms < INF:
+		c.note_slice(clock[0])
+
+
+static func _over(c: Node3D, clock: Array, budget_ms: float, node: Node3D) -> bool:
+	## 이번 프레임 몫을 다 썼으면 다음 프레임까지 쉰다. 그 사이 청크가 내려졌으면 true (그만 짓기)
+	if (Time.get_ticks_usec() - clock[0]) / 1000.0 < budget_ms:
+		return false
+	c.note_slice(clock[0])
+	await c.get_tree().process_frame
+	clock[0] = Time.get_ticks_usec()
+	return not is_instance_valid(node) or node.is_queued_for_deletion()
 
 
 static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionary, body: StaticBody3D, crng: RandomNumberGenerator) -> void:
@@ -95,9 +117,14 @@ static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionar
 	var cross1: bool = gen.node_edges[r.n1].size() >= 3
 	var a: float = (gen.node_r[r.n0] + r.sw + 0.5) if cross0 else 0.0
 	var e: float = r.len - ((gen.node_r[r.n1] + r.sw + 0.5) if cross1 else 0.0)
+	var span := _t_range(r, cr.grow(r.rh + r.sw + 3.0))  # 이 청크에 걸친 구간만 돈다 (긴 큰길을 청크마다 끝까지 걷지 않게)
+	if span.x > span.y:
+		return
 	if r.cars:
 		var t := a + 1.5
-		while t < e - 1.5:  # 중앙선 점선
+		if span.x > t:
+			t += ceilf((span.x - t) / 5.0) * 5.0
+		while t < minf(e - 1.5, span.y):  # 중앙선 점선
 			var p: Vector3 = c.pt(r, t, 0)
 			if cr.has_point(Vector2(p.x, p.z)):
 				flat.span(c.ground(c.pt(r, t - 1.1, 0)) + Vector3(0, 0.07, 0), c.ground(c.pt(r, t + 1.1, 0)) + Vector3(0, 0.07, 0), 0.22, 0.01, white)
@@ -122,9 +149,18 @@ static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionar
 	var busy: bool = gen.district((r.p0 + r.p1) / 2).zone in ["oldtown", "shop"]
 	for side in [-1.0, 1.0]:
 		var face_yaw := atan2(-side * nrm.x, -side * nrm.y)  # 길 쪽을 본다
+		var step := 6.0 if not narrow else 4.5  # 좁은 길은 촘촘히
 		var t := a + 2.0
 		var k := 0
-		while t < e - 1.0:
+		if span.x > t:  # 청크 밖 구간은 건너뛰되 간격·순번은 그대로 (청크 경계에서 소품 위치가 같게)
+			k = ceili((span.x - t) / step)
+			t += k * step
+		while t < minf(e - 1.0, span.y):
+			var p2: Vector2 = r.p0 + r.dir * t + nrm * (side * (r.rh + 0.9))
+			if not cr.has_point(p2):
+				k += 1
+				t += step
+				continue
 			var p: Vector3 = c.ground(c.pt(r, t, side * (r.rh + 0.9)))
 			if cr.has_point(Vector2(p.x, p.z)) and not c.reserved_at(p, 1.5) and not _on_lot(c, Vector2(p.x, p.z), 0.2):
 				if narrow:
@@ -146,7 +182,29 @@ static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionar
 					var lp: Vector3 = c.ground(c.pt(r, t, side * (r.rh + 0.5))) if kind == "lamp" else p
 					CityDraw.prop(c, kind, lp, face_yaw, b, body, crng)
 			k += 1
-			t += 6.0 if not narrow else 4.5  # 좁은 길은 촘촘히
+			t += step
+
+
+static func _t_range(r: Dictionary, box: Rect2) -> Vector2:
+	## 길 중심선 p0→p1 중 box 안에 드는 진행 거리 구간 (Liang–Barsky). 안 걸치면 x > y
+	var lo := 0.0
+	var hi: float = r.len
+	var p0: Vector2 = r.p0
+	var d: Vector2 = r.dir
+	for ax in 2:
+		var o: float = p0[ax]
+		var v: float = d[ax]
+		var mn: float = box.position[ax]
+		var mx: float = box.end[ax]
+		if absf(v) < 1e-6:
+			if o < mn or o > mx:
+				return Vector2(1, 0)
+			continue
+		var t1 := (mn - o) / v
+		var t2 := (mx - o) / v
+		lo = maxf(lo, minf(t1, t2))
+		hi = minf(hi, maxf(t1, t2))
+	return Vector2(lo, hi)
 
 
 static func _stall(c: Node3D, obox: Batch, body: StaticBody3D, p: Vector3, yaw: float, crng: RandomNumberGenerator) -> void:
@@ -230,10 +288,7 @@ static func _near_road(gen, p: Vector2, margin: float) -> bool:
 
 
 static func _on_lot(c: Node3D, p: Vector2, margin: float) -> bool:
-	for k in c.gen.chunk_lots.get(c.gen.chunk_of(p), []):
-		if c.gen.lot_has(c.gen.lots[k], p, margin):
-			return true
-	return false
+	return c.gen.on_lot(p, margin)
 
 
 static func _lot(
