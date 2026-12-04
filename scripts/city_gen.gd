@@ -690,6 +690,9 @@ func _lattice(di: int, dd: Dictionary, spacing: float, at: Dictionary, organic: 
 		var along: Vector2 = uz if axis == 0 else ux  # 선의 방향
 		var across: Vector2 = ux if axis == 0 else uz  # 선을 늘어놓는 방향
 		var s := -reach + rng.randf() * spacing
+		if dd.get("align", false):  # 큰길과 맞물리게: 원점을 지나는 간격 spacing 의 선 위에
+			var base := -c.dot(across)
+			s = base + ceilf((-reach - base) / spacing) * spacing
 		while s < reach:
 			var o := c + across * s
 			var run := PackedVector2Array()
@@ -738,8 +741,13 @@ func _radial(di: int, dd: Dictionary, spacing: float, at: Dictionary) -> void:
 	var spokes: int = dd.get("spokes", 10)
 	var box: Rect2 = _dbox[di]
 	var far := maxf(maxf(c.distance_to(box.position), c.distance_to(box.end)), maxf(c.distance_to(Vector2(box.position.x, box.end.y)), c.distance_to(Vector2(box.end.x, box.position.y))))
-	var r := r0
-	while r < far:
+	var radii: Array = dd.get("rings", [])  # 고리길 반지름을 정해 줄 수 있다 (운하 양쪽 둑길 등)
+	if radii.is_empty():
+		var rr := r0
+		while rr < far:
+			radii.append(rr)
+			rr += spacing * (1.0 + (rr - r0) / 500.0)
+	for r in radii:
 		var n := maxi(12, int(TAU * r / 20.0))
 		var run := PackedVector2Array()
 		for k in n + 1:
@@ -750,7 +758,6 @@ func _radial(di: int, dd: Dictionary, spacing: float, at: Dictionary) -> void:
 				_run(run, at, false)
 				run = PackedVector2Array()
 		_run(run, at, false)
-		r += spacing * (1.0 + (r - r0) / 500.0)
 	for k in spokes:
 		var a := TAU * k / spokes + deg_to_rad(dd.get("angle", 0.0))
 		var run := PackedVector2Array()

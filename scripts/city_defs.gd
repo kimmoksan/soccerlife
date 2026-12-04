@@ -397,7 +397,259 @@ static var HAND := {
 		],
 		"speed": {"avenue": 50, "street": 30},
 	},
+	# 바르셀로나: 바다를 따라 비스듬한 해안, 그 위로 큰길과 맞물린 113m 정사각 블록 격자(6~8층 블록이 안뜰을 두름)를
+	# 대각선 큰길 두 개가 가른다. 해안엔 굽은 구시가지 골목, 45도 돌아간 어촌 격자, 남서쪽 언덕(공원·경기장), 북쪽 산자락
+	"바르셀로나":
+	{
+		"name": "바르셀로나",
+		"map": "barcelona",
+		"country": "스페인",
+		"seed": 7319,
+		"size": 3000.0,
+		"identity":
+		{
+			"terrain": "coast",
+			"roads": "grid",
+			"curve": 0.0,
+			"height_mul": 1.0,
+			"palette": ["efd9b4", "e8c99a", "f2e6cf", "d9b48a", "e6cfae", "c9a27a", "f0e2c8"],
+			"roofs": ["b5543a", "c0603a", "9a8a7a"],
+			"transit": ["metro", "tram"],
+			"props": ["tree", "lamp", "bench", "bin", "tree"],
+			"sky": {"sky": "6aaee6", "horizon": "f4e2c4", "sun": "fff0d0", "fog": 0.0020, "sun_pitch": -52.0},
+			"clothing": ["1f6fb2", "c0392b", "f5f0e6", "f1c40f", "2c3e50", "e67e22", "16a085", "ecf0f1"],
+		},
+		"avenues":
+		(
+			_grid_avenues([-904.0, -452.0, 0.0, 452.0, 904.0], 1450.0)
+			+ [
+				{"pts": [Vector2(-1450, -954), Vector2(1450, 396)], "straight": true, "tram": true},  # 대각선 큰길 (네거리 광장 (600,0) 을 지남)
+				{"pts": [Vector2(600, 0), Vector2(1300, -1450)], "straight": true},  # 북동 대각선
+				{"pts": [Vector2(-1400, 1180), Vector2(-260, 930), Vector2(640, 390), Vector2(1240, -110), Vector2(1450, -260)]},  # 해안 길
+			]
+		),
+		"districts":
+		[
+			{"id": "eixample", "at": Vector2(0, -350), "w": 0.62, "zone": "downtown", "pattern": "grid", "angle": 0.0, "street": 113.0, "rh": 5.0, "align": true},
+			{"id": "poblenou", "at": Vector2(1000, -300), "w": 0.8, "zone": "tower", "pattern": "grid", "angle": 0.0, "street": 113.0, "rh": 4.5, "align": true},  # 해안 업무지구: 고층
+			{"id": "gotic", "at": Vector2(-150, 700), "w": 1.9, "zone": "oldtown", "pattern": "organic", "angle": 12.0, "street": 26.0, "rh": 2.4, "cars": false},
+			{"id": "raval", "at": Vector2(-480, 620), "w": 1.9, "zone": "oldtown", "pattern": "organic", "angle": -20.0, "street": 30.0, "rh": 2.6},
+			{"id": "barceloneta", "at": Vector2(230, 640), "w": 2.2, "zone": "oldtown", "pattern": "grid", "angle": 45.0, "street": 34.0, "rh": 2.6},
+			{"id": "glories", "at": Vector2(600, 0), "w": 1.9, "zone": "apartment", "pattern": "radial", "angle": 0.0, "street": 60.0, "rh": 3.6, "spokes": 8},
+			{"id": "montjuic", "at": Vector2(-900, 800), "zone": "villa", "pattern": "organic", "angle": 5.0, "street": 70.0, "rh": 3.0},
+			{"id": "sants", "at": Vector2(-1100, 150), "zone": "apartment", "pattern": "grid", "angle": -10.0, "street": 75.0, "rh": 3.6},
+			{"id": "gracia", "at": Vector2(-150, -1050), "w": 1.6, "zone": "oldtown", "pattern": "grid", "angle": 6.0, "street": 40.0, "rh": 2.8, "bend": 0.12},
+			{"id": "sarria", "at": Vector2(-1050, -1050), "zone": "villa", "pattern": "grid", "angle": -15.0, "street": 70.0, "rh": 3.0, "bend": 0.15},
+			{"id": "north", "at": Vector2(900, -1150), "zone": "apartment", "pattern": "grid", "angle": 30.0, "street": 80.0, "rh": 3.6, "bend": 0.15},
+		],
+		"zones":
+		{
+			"downtown": {"floors": [7, 10], "w": [10.0, 15.0], "d": [16.0, 21.0], "gap": [0.0, 0.2], "fh": 3.5, "store": 0.85},
+			"oldtown": {"floors": [4, 6], "w": [4.5, 7.0], "roof": "flat"},
+			"apartment": {"floors": [6, 11], "palette": ["efe6d6", "e3d2bc", "f2e6cf", "d8c4a8"]},
+			"tower": {"floors": [10, 24], "palette": ["9fb8cc", "c8d4dc", "e8e2d6", "7fa6c8"]},
+		},
+		"water":
+		[
+			# 바다: 남서→북동으로 비스듬한 해안
+			{"kind": "poly", "pts": [Vector2(-1800, 1250), Vector2(-700, 1150), Vector2(-200, 1000), Vector2(400, 640), Vector2(900, 330), Vector2(1300, -50), Vector2(1800, -350), Vector2(1800, 1900), Vector2(-1800, 1900)]},
+		],
+		"ferries": [],
+		"hills":
+		[
+			{"pos": Vector2(-880, 800), "r": 260.0, "h": 85.0},  # 해안 언덕 (공원·경기장)
+			{"pos": Vector2(-500, -1500), "r": 450.0, "h": 110.0},  # 북쪽 산자락
+			{"pos": Vector2(300, -1450), "r": 300.0, "h": 60.0},
+		],
+		"parks": [{"at": Vector2(-880, 820), "r": 220.0}, {"at": Vector2(380, 300), "r": 140.0}, {"at": Vector2(-300, -1250), "r": 110.0}],
+		"plazas": [{"at": Vector2(600, 0), "r": 45.0}, {"at": Vector2(-904, 452), "r": 40.0}, {"at": Vector2(0, 340), "r": 38.0}],
+		"landmarks":
+		[
+			{"kind": "stadium", "name": "서쪽 경기장", "pos": Vector2(-1150, -500), "size": Vector3(170, 34, 130), "color": "a8324a"},
+			{"kind": "stadium", "name": "언덕 경기장", "pos": Vector2(-700, 880), "size": Vector3(140, 26, 100), "color": "2a6fbd"},
+			{"kind": "cathedral", "name": "큰 성당", "pos": Vector2(395.5, -282.5), "size": Vector3(70, 72, 50), "color": "c9b48a"},
+			{"kind": "cathedral", "name": "구시가지 성당", "pos": Vector2(-120, 640), "size": Vector3(40, 40, 30), "color": "b9a88a"},
+			{"kind": "market", "name": "골목 시장", "pos": Vector2(-400, 560), "size": Vector3(50, 12, 40), "color": "d9a05a"},
+		],
+		"speed": {"avenue": 50, "street": 30},
+	},
+	# 암스테르담: 북쪽 강(IJ) 가에서 시작하는 반원 운하 다섯 겹. 운하 양쪽 둑길 + 방사 길이 작은 다리로 운하를 건넌다.
+	# 좁고 높은 박공 집(벽돌), 바깥은 구역마다 다른 방향의 격자. 강 건너 북쪽은 페리 둘 + 다리 하나, 평지, 흐린 하늘
+	"암스테르담":
+	{
+		"name": "암스테르담",
+		"map": "amsterdam",
+		"country": "네덜란드",
+		"seed": 5521,
+		"size": 2600.0,
+		"identity":
+		{
+			"terrain": "canal",
+			"roads": "radial",
+			"curve": 0.0,
+			"height_mul": 1.0,
+			"palette": ["8a3b2a", "a4553a", "6b3a2a", "e8e2d6", "5a3a2a", "c2a68a", "3e3a3a", "9a6a4a"],
+			"roofs": ["3e3a3a", "8a3b2a", "4a4f5a"],
+			"transit": ["tram", "ferry"],
+			"props": ["bollard", "tree", "lamp", "bench", "bin"],
+			"sky": {"sky": "93aac0", "horizon": "d6dde2", "sun": "eef2f6", "fog": 0.0030, "sun_pitch": -34.0},
+			"clothing": ["2c3e50", "e67e22", "34495e", "7f8c8d", "f5f0e6", "1a5276", "6d4c41", "263238"],
+		},
+		"avenues":
+		[
+			{"pts": [Vector2(0, -760), Vector2(0, 1250)], "straight": true, "tram": true},  # 원점 남북 (운하 중심에서 남쪽으로)
+			{"pts": [Vector2(-1250, 0), Vector2(1250, 0)], "straight": true},
+			{"pts": _arc(Vector2(0, -760), 940.0, -2.0, 182.0, 8.0), "tram": true},  # 바깥 운하 바깥 둑 큰길
+			{"pts": [Vector2(0, -760) + Vector2.from_angle(deg_to_rad(50.0)) * 150.0, Vector2(0, -760) + Vector2.from_angle(deg_to_rad(50.0)) * 1900.0], "straight": true},
+			{"pts": [Vector2(0, -760) + Vector2.from_angle(deg_to_rad(130.0)) * 150.0, Vector2(0, -760) + Vector2.from_angle(deg_to_rad(130.0)) * 1900.0], "straight": true, "tram": true},
+			{"pts": [Vector2(-1250, -720), Vector2(1250, -720)], "straight": true},  # 강가 길
+			{"pts": [Vector2(500, -700), Vector2(500, -1250)], "bridge": true},  # 강 건너 (북쪽)
+		],
+		"districts":
+		[
+			{"id": "grachten", "at": Vector2(0, -760), "w": 0.62, "zone": "oldtown", "pattern": "radial", "angle": 4.0, "street": 60.0, "rh": 2.8, "spokes": 12,
+				"rings": [140.0, 210.0, 284.0, 316.0, 384.0, 416.0, 484.0, 516.0, 584.0, 616.0, 700.0, 834.0]},
+			{"id": "jordaan", "at": Vector2(-950, -380), "w": 1.1, "zone": "oldtown", "pattern": "grid", "angle": 30.0, "street": 46.0, "rh": 2.8},
+			{"id": "oud_zuid", "at": Vector2(0, 520), "zone": "apartment", "pattern": "grid", "angle": 0.0, "street": 90.0, "rh": 3.6, "align": true},
+			{"id": "oost", "at": Vector2(950, -250), "zone": "terrace", "pattern": "grid", "angle": -20.0, "street": 70.0, "rh": 3.2},
+			{"id": "west", "at": Vector2(-1000, 550), "zone": "apartment", "pattern": "grid", "angle": 10.0, "street": 80.0, "rh": 3.6},
+			{"id": "southeast", "at": Vector2(950, 800), "zone": "apartment", "pattern": "grid", "angle": 45.0, "street": 120.0, "rh": 4.0},
+			{"id": "noord", "at": Vector2(0, -1150), "w": 0.45, "zone": "house", "pattern": "grid", "angle": -5.0, "street": 60.0, "rh": 3.2},
+		],
+		"zones":
+		{
+			"oldtown": {"floors": [3, 5], "w": [4.0, 6.0], "d": [10.0, 14.0], "gap": [0.0, 0.0], "fh": 3.2, "roof": "gable", "store": 0.4},
+			"terrace": {"floors": [3, 4], "w": [5.0, 6.5], "palette": ["8a3b2a", "a4553a", "6b3a2a", "7a4a32"]},
+			"apartment": {"floors": [4, 6], "palette": ["9a4a32", "8a3b2a", "b5704a", "c2a68a", "e8e2d6"]},
+		},
+		"water":
+		(
+			[
+				# 강(IJ): 북쪽을 가로지름. 그 너머 북쪽 동네
+				{"kind": "poly", "pts": [Vector2(-1700, -730), Vector2(-900, -755), Vector2(-300, -775), Vector2(0, -768), Vector2(300, -785), Vector2(900, -760), Vector2(1700, -740), Vector2(1700, -990), Vector2(-1700, -990)]},
+				{"kind": "ribbon", "pts": _arc(Vector2(0, -760), 870.0, -6.0, 186.0, 6.0), "w": 24.0, "meander": 0.0},  # 바깥 운하
+			]
+			+ _canal_rings(Vector2(0, -760), [300.0, 400.0, 500.0, 600.0], 22.0)
+		),
+		"ferries": [[Vector2(-120, -740), Vector2(-120, -1010)], [Vector2(-700, -720), Vector2(-700, -1010)]],
+		"hills": [],
+		"parks": [{"at": Vector2(-480, 220), "r": 170.0}, {"at": Vector2(650, 160), "r": 110.0}, {"at": Vector2(-820, -560), "r": 100.0}],
+		"plazas": [{"at": Vector2(0, -700), "r": 28.0}],
+		"landmarks":
+		[
+			{"kind": "stadium", "name": "남동 경기장", "pos": Vector2(1000, 950), "size": Vector3(170, 30, 130), "color": "c0392b"},
+			{"kind": "stadium", "name": "서쪽 경기장", "pos": Vector2(-1050, 750), "size": Vector3(110, 20, 80), "color": "e67e22"},
+			{"kind": "hall", "name": "광장 궁전", "pos": Vector2(60, -640), "size": Vector3(56, 22, 34), "color": "c9b89a"},
+			{"kind": "tower", "name": "운하 교회탑", "pos": Vector2(-300, -590), "size": Vector3(12, 60, 12), "color": "8a6a4a"},
+			{"kind": "market", "name": "거리 시장", "pos": Vector2(260, 260), "size": Vector3(44, 10, 26), "color": "d98c5f"},
+		],
+		"speed": {"avenue": 50, "street": 30},
+	},
+	# 파리: 굽은 강이 도시를 남북으로 가르고, 별 모양 광장(12갈래·10갈래·8갈래)에서 곧은 큰길이 뻗는다.
+	# 건물은 6~7층으로 고르게(회색 지붕·크림 벽), 블록은 동네마다 방향이 달라 세모·마름모꼴. 북쪽 언덕 위 성당, 강가 높은 탑
+	"파리":
+	{
+		"name": "파리",
+		"map": "paris",
+		"country": "프랑스",
+		"seed": 6067,
+		"size": 3000.0,
+		"identity":
+		{
+			"terrain": "river",
+			"roads": "grid",
+			"curve": 0.0,
+			"height_mul": 1.0,
+			"palette": ["efe6d2", "e6dcc4", "f4efe4", "d9cdb4", "ece2cc", "e2d6be"],
+			"roofs": ["5a6478", "4f5a6b", "66707f"],
+			"transit": ["metro"],
+			"props": ["tree", "lamp", "bench", "bollard", "bin"],
+			"sky": {"sky": "7ab0dc", "horizon": "e2ebf0", "sun": "fff4e2", "fog": 0.0024, "sun_pitch": -44.0},
+			"clothing": ["2c3e50", "1a1a2e", "f5f0e6", "7f8c8d", "8e2c3e", "34495e", "c0a080", "263238"],
+		},
+		"avenues":
+		[
+			{"pts": [Vector2(0, -1450), Vector2(0, 1450)], "bridge": true},  # 원점 남북 (강을 다리로)
+			{"pts": [Vector2(-1450, 0), Vector2(1450, 0)], "straight": true},
+			{"pts": [Vector2(-850, -1150), Vector2(-250, -640)], "straight": true},  # 별 광장 → 강가 광장
+			{"pts": [Vector2(-250, -640), Vector2(800, -460)], "straight": true},  # 강 북쪽 강변 큰길
+			{"pts": [Vector2(-850, -1150), Vector2(-1450, -1450)], "straight": true},
+			{"pts": [Vector2(-850, -1150), Vector2(-1450, -950)], "straight": true},
+			{"pts": [Vector2(-850, -1150), Vector2(-850, -1450)], "straight": true},
+			{"pts": [Vector2(-850, -1150), Vector2(-420, -1450)], "straight": true},
+			{"pts": [Vector2(-850, -1150), Vector2(-1150, -250)], "bridge": true},  # 별 광장 → 강 건너 남서
+			{"pts": [Vector2(-650, -280), Vector2(-200, -160), Vector2(300, -110), Vector2(750, 30)]},  # 강 남쪽 굽은 큰길
+			{"pts": [Vector2(1000, 300), Vector2(1450, 300)], "straight": true},  # 동쪽 별 광장에서
+			{"pts": [Vector2(1000, 300), Vector2(650, -60)], "straight": true},
+			{"pts": [Vector2(1000, 300), Vector2(1450, 800)], "straight": true},
+			{"pts": [Vector2(1000, 300), Vector2(300, 1000)], "straight": true},
+			{"pts": [Vector2(300, 1000), Vector2(300, 1450)], "straight": true},  # 남쪽 별 광장에서
+			{"pts": [Vector2(300, 1000), Vector2(-500, 700)], "straight": true},
+			{"pts": [Vector2(300, 1000), Vector2(950, 1450)], "straight": true},
+			{"pts": [Vector2(-500, 700), Vector2(-1450, 1100)], "straight": true},
+			{"pts": [Vector2(480, -950), Vector2(430, 250)], "bridge": true},  # 남북 큰길 (강을 다리로)
+			{"pts": [Vector2(-600, -950), Vector2(-560, 250)], "bridge": true},
+		],
+		"districts":
+		[
+			{"id": "etoile", "at": Vector2(-850, -1150), "w": 1.2, "zone": "downtown", "pattern": "radial", "angle": 0.0, "street": 75.0, "rh": 3.8, "spokes": 12},
+			{"id": "opera", "at": Vector2(-150, -950), "zone": "downtown", "pattern": "grid", "angle": 16.0, "street": 72.0, "rh": 3.6},
+			{"id": "marais", "at": Vector2(520, -680), "w": 1.7, "zone": "oldtown", "pattern": "organic", "angle": 25.0, "street": 40.0, "rh": 2.8},
+			{"id": "latin", "at": Vector2(150, 200), "w": 1.2, "zone": "oldtown", "pattern": "grid", "angle": -14.0, "street": 55.0, "rh": 3.0, "bend": 0.1},
+			{"id": "montparnasse", "at": Vector2(-520, 650), "zone": "downtown", "pattern": "grid", "angle": 35.0, "street": 80.0, "rh": 3.6},
+			{"id": "nation", "at": Vector2(1000, 300), "w": 1.3, "zone": "downtown", "pattern": "radial", "angle": 9.0, "street": 70.0, "rh": 3.6, "spokes": 10},
+			{"id": "italie", "at": Vector2(300, 1000), "w": 1.3, "zone": "apartment", "pattern": "radial", "angle": 22.0, "street": 70.0, "rh": 3.6, "spokes": 8},
+			{"id": "west", "at": Vector2(-1250, -250), "zone": "downtown", "pattern": "grid", "angle": -40.0, "street": 85.0, "rh": 3.6},
+			{"id": "montmartre", "at": Vector2(150, -1300), "w": 1.8, "zone": "oldtown", "pattern": "organic", "angle": 10.0, "street": 34.0, "rh": 2.8},
+			{"id": "northeast", "at": Vector2(1050, -900), "zone": "apartment", "pattern": "grid", "angle": 60.0, "street": 80.0, "rh": 3.6},
+			{"id": "southwest", "at": Vector2(-1150, 950), "zone": "apartment", "pattern": "grid", "angle": 20.0, "street": 85.0, "rh": 3.6},
+		],
+		"zones":
+		{
+			"downtown": {"floors": [7, 7], "w": [11.0, 16.0], "d": [13.0, 18.0], "gap": [0.0, 0.2], "fh": 3.3, "roof": "gable", "store": 0.9},
+			"oldtown": {"floors": [6, 7], "w": [6.0, 9.0], "fh": 3.2, "roof": "gable", "palette": ["efe6d2", "e6dcc4", "d9cdb4", "f4efe4"]},
+			"apartment": {"floors": [7, 9], "palette": ["efe6d2", "e6dcc4", "d8dce0", "f4efe4"]},
+		},
+		"water":
+		[
+			{"kind": "ribbon", "pts": [Vector2(-1800, -600), Vector2(-1100, -760), Vector2(-500, -450), Vector2(100, -390), Vector2(600, -210), Vector2(1100, -360), Vector2(1800, -150)], "w": 110.0, "meander": 40.0},
+		],
+		"ferries": [],
+		"hills": [{"pos": Vector2(150, -1300), "r": 260.0, "h": 40.0}],
+		"parks": [{"at": Vector2(-150, 480), "r": 140.0}, {"at": Vector2(-1350, -650), "r": 230.0}, {"at": Vector2(900, -1000), "r": 120.0}],
+		"plazas": [{"at": Vector2(-850, -1150), "r": 48.0}, {"at": Vector2(1000, 300), "r": 40.0}, {"at": Vector2(300, 1000), "r": 36.0}, {"at": Vector2(-250, -640), "r": 40.0}],
+		"landmarks":
+		[
+			{"kind": "stadium", "name": "남서 경기장", "pos": Vector2(-1250, 250), "size": Vector3(170, 32, 130), "color": "1f3a6e"},
+			{"kind": "stadium", "name": "북쪽 경기장", "pos": Vector2(900, -1320), "size": Vector3(160, 34, 120), "color": "d9a03a"},
+			{"kind": "stadium", "name": "남동 경기장", "pos": Vector2(1150, 1050), "size": Vector3(110, 20, 80), "color": "c0392b"},
+			{"kind": "cathedral", "name": "언덕 성당", "pos": Vector2(150, -1300), "size": Vector3(50, 50, 40), "color": "f2efe6"},
+			{"kind": "cathedral", "name": "강가 성당", "pos": Vector2(300, -300), "size": Vector3(60, 46, 34), "color": "d9cdb4"},
+			{"kind": "tower", "name": "강가 철탑", "pos": Vector2(-720, -330), "size": Vector3(30, 130, 30), "color": "8a6a4a"},
+			{"kind": "hall", "name": "시청", "pos": Vector2(250, -560), "size": Vector3(60, 24, 40), "color": "e6dcc4"},
+		],
+		"speed": {"avenue": 50, "street": 30},
+	},
 }
+
+
+static func _arc(c: Vector2, r: float, a0: float, a1: float, step: float) -> Array:
+	## 중심 c, 반지름 r 의 호 (각도는 도, +z 쪽이 90도)
+	var out := []
+	var a := a0
+	while a < a1:
+		out.append(c + Vector2.from_angle(deg_to_rad(a)) * r)
+		a += step
+	out.append(c + Vector2.from_angle(deg_to_rad(a1)) * r)
+	return out
+
+
+static func _canal_rings(c: Vector2, radii: Array, w: float) -> Array:
+	## 반원 운하 여러 겹 (강가에서 시작해 강가로 끝남)
+	var out := []
+	for r in radii:
+		out.append({"kind": "ribbon", "pts": _arc(c, r, -6.0, 186.0, 6.0), "w": w, "meander": 0.0})
+	return out
 
 
 static func _grid_avenues(lines: Array, reach: float, trams := []) -> Array:
