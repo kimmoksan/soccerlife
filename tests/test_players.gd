@@ -107,6 +107,17 @@ func _init() -> void:
 	check(bytes < 2 * 1048576, "player arrays under 2 MB")
 	check(mem_mb < 16, "static memory growth under 16 MB")
 
+	# 경기 연결: 구단 1군에서 전술 슬롯별 선발 11명 (GK 칸엔 골키퍼, 11명 서로 다름)
+	var tac := MatchTactics.build("wingback_352")
+	var sq := MatchSquad.from_db(db, 0, tac)
+	var gk_i := MatchSquad.idx("reflexes")
+	var uniq := {}
+	for a in sq:
+		uniq[a] = true
+	check(sq.size() == 11 and sq[0].size() == PlayerDB.NA, "from_db: 11 x 54")
+	check(uniq.size() == 11, "from_db: 11 different players")
+	check(sq[0][gk_i] > sq[5][gk_i] + 20, "from_db: GK slot gets a keeper")
+
 	# 결정성: 같은 시드 → 같은 선수, 다른 시드 → 다름
 	var db2 = PlayerDB.new()
 	db2.generate(clubs, 7)
