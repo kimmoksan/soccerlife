@@ -1336,6 +1336,7 @@ func _on_ball(i: int) -> void:
 		1:
 			tgt[i] = best_tgt
 			urg[i] = 0.85
+			last_act = "carry"
 			_take_on(i, best_tgt, press_now)
 			if prof_on:
 				cal_drib = best_pc
@@ -2067,6 +2068,9 @@ func _gain(i: int) -> void:
 		cp_lost[t] = -99999
 		cp_lost[1 - t] = tick
 		st.cp_losses[1 - t] += 1
+		if prof_on:  # 계측: 뺏긴 곳(뺏긴 팀 기준 구역 0~2)과 마지막 행동
+			var lk := "loss_%d_%d_%s" % [1 - t, clampi(int(to_u(1 - t, pos[i]) / 35.0), 0, 2), last_act]
+			prof[lk] = prof.get(lk, 0) + 1
 		for k in range((1 - t) * 11, (1 - t) * 11 + 11):  # 뺏긴 팀: 전환 순간 0.2~0.5초 안에 둘러봄
 			scan_at[k] = mini(scan_at[k], tick + int(lerpf(0.5, 0.2, a_scan[k]) * HZ))
 		poss_team = t

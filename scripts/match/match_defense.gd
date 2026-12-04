@@ -202,7 +202,9 @@ static func d1_target(s: MatchSim, i: int) -> Vector2:
 	var og := s.goal_of(1 - t)
 	var to_goal := (og - cp).normalized()
 	if s.d1_mode[t] == D1.JOCKEY:
-		return cp + to_goal * 3.0 + s.vel[c] * 0.6
+		# 지연은 골에 가까울수록 붙는다 (중앙 3m → 박스 앞 1.5m). 3m로 계속 물러나면 돌파 판정(2.5m)이 안 걸려 박스까지 그냥 들어왔다
+		var gap := lerpf(1.5, 3.0, clampf((cp.distance_to(og) - 18.0) / 20.0, 0.0, 1.0))
+		return cp + to_goal * gap + s.vel[c] * 0.6
 	# 커버 섀도: 위험 수신자(공 소유자 다음 패스 가치 최대 상대)와 공 사이를 등 뒤로 지우는 쪽으로 휘어 접근
 	var danger := danger_receiver(s, t, c)
 	var look := 0.6 + minf(cp.distance_to(s.pos[i]) / s.spd_max[i], 1.0)
