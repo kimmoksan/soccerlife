@@ -7,6 +7,7 @@ extends RefCounted
 const WorldDB := preload("res://scripts/world_db.gd")
 const SeasonScript := preload("res://scripts/season.gd")
 const Comp := preload("res://scripts/competition.gd")
+const LifeScript := preload("res://scripts/life.gd")
 
 const WEEKDAYS := ["월", "화", "수", "목", "금", "토", "일"]
 const SEASON_DAYS := SeasonScript.YEAR_WEEKS * 7  # 1년 = 휴식기 6주 + 경기 22주
@@ -49,6 +50,7 @@ var pending_offers: Array = []  # [{club, salary, target}] — UI가 보여주�
 var history: Array = []  # 시즌·경질 기록 (나중에 평판·기사에 쓸 것)
 var matches_in_job := 0
 var loss_streak := 0
+var life  # life.gd: 집·차·소비·평판 4그룹·스트레스·큰 이벤트 (돈은 money 하나)
 
 
 func _init(seed_value := 0) -> void:
@@ -57,6 +59,7 @@ func _init(seed_value := 0) -> void:
 	else:
 		rng.randomize()
 	world = WorldDB.generate(rng)
+	life = LifeScript.new(rng.seed)
 	# 첫 시즌 시드·대륙대회 진출은 전력 순으로
 	var orders := {}
 	for c in world.countries.size():
@@ -64,6 +67,7 @@ func _init(seed_value := 0) -> void:
 	_new_season(orders)
 	day = 1 + (SeasonScript.OFF_WEEKS - 2) * 7  # shortcut: 첫 시즌은 개막 2주 전부터 시작 (휴식기 전부 보내면 지루함)
 	pending_offers = start_offers()
+	_plan_life()
 
 
 # ---------- 달력 ----------
@@ -122,6 +126,7 @@ func next_match() -> Dictionary:
 ## 하루를 넘긴다. 일어난 일을 문장 목록으로 돌려준다.
 func sleep() -> Array:
 	var msgs := []
+	var rested := not trained_today and not played_today and not is_matchday()
 	if is_matchday():
 		var r := play_match("balance")
 		board = clampi(board - 5, 0, 100)
@@ -141,12 +146,14 @@ func sleep() -> Array:
 	if weekday() == 0:
 		if employed():
 			money += weekly_pay()
+			life.ledger.income += weekly_pay()
 			msgs.append("주급 %s 입금." % won(weekly_pay()))
 		elif pending_offers.is_empty() and rng.randf() < 0.35:
 			# shortcut: 실직 중 제의는 매주 35% 확률, 대기 기간·조건은 사용자 결정 필요
 			pending_offers = _offers(false)
 			if not pending_offers.is_empty():
 				msgs.append("구단에서 감독 제의가 왔다!")
+	msgs.append_array(life.on_day(self, rested))
 	return msgs
 
 
@@ -221,6 +228,7 @@ func play_match(tactic: String) -> Dictionary:
 		"others": season.round_lines(m.key, m.ri, club),
 		"summary": "%s %d : %d %s (%s)" % [club_name(), gf, ga, club_name(m.opp), label],
 	}
+	life.on_match(outcome, loss_streak, sd())
 	last_result.sacked = _check_sack()
 	return last_result
 
@@ -242,6 +250,7 @@ func press(answer: int) -> String:
 	press_pending = false
 	media = clampi(media + a.media, 0, 100)
 	board = clampi(board + a.board, 0, 100)
+	life.on_press(a.media, answer == 0)
 	var msg := "언론 %+d · 이사회 %+d" % [a.media, a.board]
 	var sacked := _check_sack()
 	return msg if sacked.is_empty() else msg + "\n" + "\n".join(sacked)
@@ -380,9 +389,13 @@ func take_offer(i: int) -> String:
 	form = 0
 	press_pending = false
 	pending_offers = []
+	var life_msgs: Array = life.on_hire(self, club)
 	return (
-		"%s 감독 부임! 연봉 %s, 계약금 %s 입금. 이사회 목표: 리그 %s"
-		% [club_name(), won(salary_year), won(signing), target_text()]
+		(
+			"%s 감독 부임! 연봉 %s, 계약금 %s 입금. 이사회 목표: 리그 %s"
+			% [club_name(), won(salary_year), won(signing), target_text()]
+		)
+		+ "".join(life_msgs.map(func(m): return "\n" + m))
 	)
 
 
@@ -411,6 +424,7 @@ func _check_sack() -> Array:
 	win_bonus = 0
 	press_pending = false
 	fame = maxi(fame - 8, 0)
+	life.on_sacked()
 	return [msg]
 
 
@@ -478,6 +492,7 @@ func _end_season() -> Array:
 	season_no += 1
 	season_start = day
 	_new_season(orders, cl, el)
+	_plan_life()
 	msgs.append("여름 휴식기 %d주 시작 — 이적시장이 열렸다." % SeasonScript.OFF_WEEKS)
 	if employed():
 		target = board_target(club)
@@ -494,6 +509,14 @@ func _new_season(orders: Dictionary, cl := [], el := []) -> void:
 			cl += orders[c][1].slice(0, 2)
 			el += orders[c][1].slice(2, 4)
 	season = SeasonScript.new(world, rng, orders, cl, el)
+
+
+## 인생 시뮬 큰 이벤트 일정 (이적 창: 여름 휴식기 + 겨울 경기 11~12주)
+func _plan_life() -> void:
+	var off: int = SeasonScript.OFF_WEEKS
+	var w: Array = SeasonScript.WINTER_WINDOW
+	var windows := [[0, off * 7], [(off + w[0] - 1) * 7, (off + w[-1]) * 7]]
+	life.plan_season(fame, SEASON_DAYS, windows, season_no)
 
 
 func _by_strength(country: int, div: int) -> Array:

@@ -671,7 +671,7 @@ func _violation(kind: String, info: Dictionary) -> void:
 		"speeding": "과속", "red_light": "신호 위반", "accident": "접촉 사고", "pedestrian": "보행자 사고"
 	}
 	var money: String = main.career.won(fine) if main.get("career") else str(fine)
-	# shortcut: 벌금은 아직 잔고에서 안 뺀다(훅만). 언론·평판 반영은 인생 시뮬 쪽에서 incident 신호를 받아서
+	# 벌금 납부·언론·평판은 main.gd가 incident 신호를 life.gd(on_incident)로 넘겨서 처리
 	main._toast("%s! 벌금 %s (기사가 날 수도 있다)" % [names[kind], money])
 
 

@@ -241,11 +241,13 @@ func _init() -> void:
 	c5.press(1)
 	check(c5.employed() != pos_ok, "crisis trigger sacks even with high board")
 	var money_before: int = c2.money
+	var spent_before: int = c2.life.ledger.fixed + c2.life.ledger.spend
 	for i in 7 * 20:
 		c2.sleep()
 		if not c2.pending_offers.is_empty():
 			break
-	check(c2.money == money_before, "no salary while unemployed")
+	var spent: int = c2.life.ledger.fixed + c2.life.ledger.spend - spent_before
+	check(c2.money == money_before - spent, "no salary while unemployed (only fixed costs go out)")
 	check(not c2.pending_offers.is_empty(), "offer arrives while unemployed")
 
 	# 경기 날 잠만 자면 코치가 대신 지휘 + 이사회 감점
