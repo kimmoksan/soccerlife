@@ -221,6 +221,8 @@ var live_ticks := 0  # 공이 살아 있는 틱 (실제 플레이 시간)
 var prof := {}
 var cal_pc := -1.0  # 계측: 마지막 패스의 예측 성공률
 var cal_loft := false
+var cal_drib := -1.0  # 계측: 마지막 드리블의 예측 유지 확률
+var cal_dt := 0
 ## 실험·시청 옵션: false면 재개 대기를 짧게(예전 방식). 테스트용
 var dead_time := true
 
@@ -339,6 +341,8 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		"interceptions",
 		"long_passes",
 		"crosses",
+		"takeons",
+		"takeons_ok",
 		"obligations"
 	]:
 		st[k] = [0, 0]
@@ -1061,6 +1065,8 @@ func _separate(i: int) -> void:
 
 
 func _on_ball(i: int) -> void:
+	if cal_drib >= 0.0 and team[i] == cal_dt:
+		_cal_drib(true)
 	var t := team[i]
 	var p := pos[i]
 	var g := goal_of(t)
@@ -1111,6 +1117,9 @@ func _on_ball(i: int) -> void:
 				(0.55 + 0.4 * a_drib[i]) - 0.25 * _map_pressure(t, f) - 0.15 * press_now, 0.05, 0.97
 			)
 			keep *= _pass_safety(i, p, f, false)  # 길목에 수비가 있으면 못 뚫는다
+			var tk := _takeon_def(i, f)
+			if tk >= 0:
+				keep *= _takeon_p(i, tk, press_now)  # 바로 앞 수비와 1대1 (실제 판정과 같은 확률)
 			var prog := (to_u(t, f) - cu) / 105.0
 			var ud := (
 				0.9 * pow(keep, alpha) * (_value(t, f) + prog * direct + keepv)
@@ -1122,6 +1131,7 @@ func _on_ball(i: int) -> void:
 				best_kind = 1
 				best_otl = false
 				best_tgt = f
+				best_pc = keep
 	# 보유 (6m 안에 상대가 없을 때만, 점유 철학일수록 잠깐 더 기다림)
 	var press6 := _pressure(1 - t, p, 6.0)
 	if press6 < 0.15 and not is_gk:
@@ -1286,6 +1296,10 @@ func _on_ball(i: int) -> void:
 		1:
 			tgt[i] = best_tgt
 			urg[i] = 0.85
+			_take_on(i, best_tgt, press_now)
+			if prof_on:
+				cal_drib = best_pc
+				cal_dt = t
 		2:
 			_kick_pass(i, best_rcv, best_tgt, best_loft, press_now)
 			otl_live = best_otl
@@ -1302,6 +1316,50 @@ func _on_ball(i: int) -> void:
 
 
 ## 주고 달리기 (2대1·서드맨의 기본): 짧은 땅볼 패스 뒤 앞 공간으로 뛰어 다시 받을 길을 만든다
+## 돌파: 드리블 방향 앞 2.5m 안에 (아직 안 제쳐진) 수비가 있으면 1대1 판정. 지면 수비가 공을 뺏는다(파울 가능).
+## 전에는 드리블이 목표점만 바꾸고 아무도 막지 않아 사실상 위험이 없었다 (실측 유지율 99.7%).
+func _take_on(i: int, aim: Vector2, press: float) -> void:
+	var k := _takeon_def(i, aim)
+	if k < 0:
+		return
+	var t := team[i]
+	st.takeons[t] += 1
+	if rng.randf() < _takeon_p(i, k, press):
+		st.takeons_ok[t] += 1
+		tackle_cd[k] = tick + int(1.4 * HZ)  # 제쳐짐
+	else:
+		_tackle_resolve(k, i, 1.0, 0.05)
+
+
+## 드리블 방향 앞 2.5m 안의 (아직 안 제쳐진) 가장 가까운 수비, 없으면 -1
+func _takeon_def(i: int, aim: Vector2) -> int:
+	var p := pos[i]
+	var dir := (aim - p).normalized()
+	var k := -1
+	var kd := 2.5
+	for o in range((1 - team[i]) * 11, (1 - team[i]) * 11 + 11):
+		var dv := pos[o] - p
+		var dd := dv.length()
+		if dd < kd and tackle_cd[o] < tick and dv.dot(dir) > 0.3 * dd:
+			kd = dd
+			k = o
+	return k
+
+
+## 돌파 성공 확률. 임시 결정: 같은 능력이면 약 50% (현실 돌파 성공률 45~55%)
+func _takeon_p(i: int, k: int, press: float) -> float:
+	return clampf(0.5 + 0.6 * (a_drib[i] - a_tackle[k]) - 0.15 * press, 0.15, 0.85)
+
+
+func _cal_drib(kept: bool) -> void:
+	var ck := "cal_D%d" % clampi(int(cal_drib * 10.0), 0, 9)
+	var cv: Array = prof.get(ck, [0, 0])
+	cv[0] += 1
+	cv[1] += 1 if kept else 0
+	prof[ck] = cv
+	cal_drib = -1.0
+
+
 func _give_and_go(i: int, aim: Vector2, loft: bool, press: float) -> void:
 	if loft or i % 11 == 0 or pos[i].distance_to(aim) > 18.0:
 		return
@@ -1904,6 +1962,8 @@ func _gain(i: int) -> void:
 		var o := 1 - t
 		if to_u(o, pos[i]) < line_u[o] - 1.0 and phase[o] != Phase.SET:
 			st.behind_line[o] += 1  # 상대 라인 뒤에서 받음
+	if cal_drib >= 0.0 and t != cal_dt:
+		_cal_drib(false)
 	if poss_team != t:
 		if to_u(t, pos[i]) > HL:
 			st.press_wins[t] += 1
