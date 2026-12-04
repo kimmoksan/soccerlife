@@ -7,20 +7,21 @@ extends RefCounted
 ##   name, country, seed, size(한 변 m)
 ##   identity (필수, IDENTITY_KEYS): 도시마다 결과물이 확 달라 보이게 하는 값
 ##     terrain: strait|river|canal|hills|coast|flat   — 물·언덕 배치의 성격
-##     roads: organic(구불구불 골목: 불규칙 간격·막다른 골목·계단길) | grid(반듯한 격자, 길이 도시를 관통)
-##            shortcut: radial(방사형)은 아직 없음 (curve 로 굽은 길만)
-##     curve: 길·건물이 같이 휘는 크기(m). 0 = 반듯한 격자, 20~40 = 굽이진 길
+##     roads: organic|grid|radial — 구역 패턴 기본값 (구역마다 pattern 으로 덮어씀)
+##     curve: 큰길이 굽이치는 크기(m). 0 = 곧은 큰길
 ##     height_mul: 건물 높이 배율 / palette: 외벽 색 / roofs: 지붕 색
 ##     transit: ferry|tram|metro (빠른 이동 수단과 거리 풍경) / props: 거리 소품 종류
 ##     sky: {sky, horizon, sun, fog, sun_pitch} / clothing: 행인 옷 색
-##   avenues_x / avenues_z: 큰길 좌표. 0 은 꼭 포함(main.PLACES 가 x=0, z=0 큰길에 붙어 있다)
-##   districts: [{id, rect, zone, street(작은 길 간격, 0=없음), rh(작은 길 반폭), cars, roads(구역별 덮어쓰기)}]
-##              앞에서부터 처음 맞는 것. 마지막은 rect 없이 기본값
+##   avenues: [{pts: [Vector2..], bridge(물 건너도 됨), straight(안 굽힘), tram, rh}] 큰길 꺾은선.
+##            원점을 지나는 x=0, z=0 곧은 길이 꼭 있어야 한다(main.PLACES 가 붙어 있음. 원점 150m 안은 안 굽음)
+##   districts: [{id, at(씨앗점), w(거리 가중치: 클수록 좁은 구역), zone, pattern(organic|grid|radial),
+##               angle(길 방향, 도), street(작은 길 간격, 0=없음), rh(작은 길 반폭), cars, bend(격자 굽힘 0~), spokes}]
+##              경계 = 가장 가까운 씨앗점 + 노이즈 → 네모가 아닌 모양
 ##   zones: {zone: {덮어쓸 키}}  — 이 도시만의 건물 양식 (층수·폭·지붕 등, palette = 외벽 색)
-##   water: [Rect2] 이 안에 중심이 있는 큰 블록은 물 / canals: [{v, c, a, b, w}] 좁은 물길(운하·작은 강)
-##   bridges: {"x": [..], "z": [..]} 물을 건너는 큰길 / ferries: [[Vector2, Vector2]] 물 건너 뱃길(대중교통)
-##   hills: [{pos, r, h}] 언덕 (물가·원점은 자동으로 낮아짐) / trams: [{v, c, a, b}] 트램이 다니는 길
-##   parks: [Rect2] 중심이 안에 있는 큰 블록은 통째로 공원 / plazas: [Rect2] 중심이 안에 있는 블록이 광장
+##   water: [{kind: "ribbon", pts, w, meander} 굽이치는 물길(해협·강·운하) | {kind: "poly", pts} 바다·호수]
+##   ferries: [[Vector2, Vector2]] 물 건너 뱃길(대중교통). 좁은 물(26m 이하)은 작은 길도 다리로 건넌다
+##   hills: [{pos, r, h}] 언덕 (물가·원점은 자동으로 낮아짐)
+##   parks / plazas: [{at, r}] 둥근 공원 / 광장 (radial 구역 씨앗점에 광장을 두면 둘레로 방사형 길)
 ##   landmarks: [{kind, name, pos, size, color}]
 ##              kind: stadium(구단 경기장)·mosque·bazaar·tower·cathedral·hall·market
 ##   speed: {avenue, street} km/h
@@ -241,10 +242,11 @@ const FINES := {
 	"speeding": 100_000, "red_light": 150_000, "accident": 300_000, "pedestrian": 1_000_000
 }
 
-const HAND := {
-	# 기준 도시. 해협이 도시를 동서로 가르고, 서쪽은 만(灣)이 다시 남북으로 가른다.
-	# 남서: 일곱 언덕 구시가지(골목·바자르·큰 사원) / 북서: 언덕 위 번화가 / 그 북쪽: 고층 업무지구
-	# 동쪽 해안: 남은 상가, 북은 언덕 주거지. 다리 4개(해협 2·만 2) + 페리 3항로. 구단 4개.
+static var HAND := {
+	# 기준 도시. 굽이치는 해협이 도시를 동서로 가르고, 서쪽은 만(灣)이 다시 남북으로 가른다.
+	# 남서: 일곱 언덕 구시가지(굽은 골목·바자르·큰 사원·방사형 광장) / 북서: 언덕 위 번화가 / 그 북쪽: 고층 업무지구
+	# 동쪽 해안: 상가, 북은 언덕 주거지, 남은 방사형 광장 동네. 다리 4개(해협 2·만 2) + 페리 3항로. 구단 4개.
+	# 동네마다 길 방향이 다르다(angle).
 	"이스탄불":
 	{
 		"name": "이스탄불",
@@ -257,83 +259,45 @@ const HAND := {
 			"roads": "organic",
 			"curve": 34.0,
 			"height_mul": 1.0,
-			"palette":
-			["e9c48a", "d98c5f", "f2e2c4", "c7d3b0", "e6b8a2", "b9cfd9", "f0d9a8", "e2a07a"],
+			"palette": ["e9c48a", "d98c5f", "f2e2c4", "c7d3b0", "e6b8a2", "b9cfd9", "f0d9a8", "e2a07a"],
 			"roofs": ["b8503a", "c8703a", "a84a32"],
 			"transit": ["ferry", "tram", "metro"],
 			"props": ["tree", "lamp", "simit", "bench", "cat"],
-			"sky":
-			{
-				"sky": "78b4e2",
-				"horizon": "f3dcc0",
-				"sun": "ffe2b8",
-				"fog": 0.0024,
-				"sun_pitch": -42.0
-			},
-			"clothing":
-			["c0392b", "2c3e50", "e67e22", "16a085", "f5f0e6", "7f8c8d", "8e44ad", "d35400"],
+			"sky": {"sky": "78b4e2", "horizon": "f3dcc0", "sun": "ffe2b8", "fog": 0.0024, "sun_pitch": -42.0},
+			"clothing": ["c0392b", "2c3e50", "e67e22", "16a085", "f5f0e6", "7f8c8d", "8e44ad", "d35400"],
 		},
-		"avenues_x": [-1200.0, -900.0, -600.0, -300.0, 0.0, 200.0, 600.0, 850.0, 1100.0],
-		"avenues_z":
+		"avenues":
 		[
-			-1300.0,
-			-1150.0,
-			-900.0,
-			-700.0,
-			-450.0,
-			-200.0,
-			-80.0,
-			180.0,
-			450.0,
-			700.0,
-			950.0,
-			1150.0
+			{"pts": [Vector2(-1450, 0), Vector2(520, 0)], "tram": true},  # 원점 동서 (해협 앞에서 끝)
+			{"pts": [Vector2(0, -1450), Vector2(0, -420)]},  # 원점 남북: 북쪽
+			{"pts": [Vector2(0, -420), Vector2(0, -70)], "bridge": true},  # 만 다리 (양끝은 땅 위까지)
+			{"pts": [Vector2(0, -70), Vector2(0, 1150)]},
+			{"pts": [Vector2(-1450, 520), Vector2(-800, 360), Vector2(-350, 190), Vector2(-120, 0)], "tram": true},  # 구시가지 대로
+			{"pts": [Vector2(-1450, 950), Vector2(-700, 880), Vector2(-150, 990), Vector2(300, 960)]},
+			{"pts": [Vector2(-1450, -620), Vector2(-700, -660), Vector2(0, -700), Vector2(120, -700)]},
+			{"pts": [Vector2(120, -700), Vector2(860, -760)], "bridge": true},  # 해협 다리 1
+			{"pts": [Vector2(860, -760), Vector2(1450, -650)]},
+			{"pts": [Vector2(-1450, -1150), Vector2(120, -1150)]},
+			{"pts": [Vector2(120, -1150), Vector2(860, -1150)], "bridge": true},  # 해협 다리 2
+			{"pts": [Vector2(860, -1150), Vector2(1450, -1080)]},
+			{"pts": [Vector2(-450, -800), Vector2(-450, -420)]},
+			{"pts": [Vector2(-450, -420), Vector2(-450, -70)], "bridge": true},  # 만 다리 2
+			{"pts": [Vector2(-1100, -1450), Vector2(-1180, -300), Vector2(-1080, 1100)]},
+			{"pts": [Vector2(880, -1450), Vector2(820, -700), Vector2(900, 0), Vector2(830, 600), Vector2(880, 1150)]},
+			{"pts": [Vector2(640, 300), Vector2(1100, 280), Vector2(1450, 360)]},
 		],
 		"districts":
 		[
-			{
-				"id": "bazaar",
-				"rect": Rect2(-600, -80, 300, 260),
-				"zone": "shop",
-				"street": 24.0,
-				"rh": 2.4,
-				"cars": false
-			},
-			{
-				"id": "peninsula",
-				"rect": Rect2(-1200, -80, 1400, 1230),
-				"zone": "oldtown",
-				"street": 32.0,
-				"rh": 3.0
-			},
-			{
-				"id": "hill_town",
-				"rect": Rect2(-1200, -700, 1400, 500),
-				"zone": "shop",
-				"street": 34.0,
-				"rh": 3.2
-			},
-			{
-				"id": "business",
-				"rect": Rect2(-1200, -1500, 1400, 800),
-				"zone": "tower",
-				"street": 110.0,
-				"roads": "grid"
-			},
-			{
-				"id": "east_shore",
-				"rect": Rect2(600, -200, 900, 1350),
-				"zone": "shop",
-				"street": 38.0,
-				"rh": 3.2
-			},
-			{
-				"id": "east_hills",
-				"rect": Rect2(600, -1500, 900, 1300),
-				"zone": "apartment",
-				"street": 60.0
-			},
-			{"id": "default", "zone": "house", "street": 50.0},
+			{"id": "bazaar", "at": Vector2(-470, 60), "w": 1.7, "zone": "shop", "pattern": "organic", "angle": 17.0, "street": 22.0, "rh": 2.4, "cars": false},
+			{"id": "peninsula", "at": Vector2(-700, 560), "zone": "oldtown", "pattern": "organic", "angle": -12.0, "street": 30.0, "rh": 3.0},
+			{"id": "meydan", "at": Vector2(-260, 680), "w": 1.5, "zone": "oldtown", "pattern": "radial", "angle": 9.0, "street": 34.0, "rh": 3.0, "spokes": 10},
+			{"id": "harbor", "at": Vector2(60, 140), "w": 1.3, "zone": "shop", "pattern": "grid", "angle": 0.0, "street": 46.0, "rh": 3.4, "bend": 0.12},
+			{"id": "walls", "at": Vector2(-1250, 300), "zone": "house", "pattern": "organic", "angle": 4.0, "street": 44.0, "rh": 3.0},
+			{"id": "hill_town", "at": Vector2(-450, -520), "zone": "shop", "pattern": "organic", "angle": 28.0, "street": 34.0, "rh": 3.2},
+			{"id": "business", "at": Vector2(-450, -1150), "zone": "tower", "pattern": "grid", "angle": -8.0, "street": 110.0},
+			{"id": "east_shore", "at": Vector2(950, 250), "zone": "shop", "pattern": "organic", "angle": 38.0, "street": 38.0, "rh": 3.2},
+			{"id": "east_meydan", "at": Vector2(820, 900), "w": 1.4, "zone": "shop", "pattern": "radial", "angle": 0.0, "street": 40.0, "rh": 3.2, "spokes": 8},
+			{"id": "east_hills", "at": Vector2(1050, -850), "zone": "apartment", "pattern": "grid", "angle": -22.0, "street": 64.0, "bend": 0.2},
 		],
 		"zones":
 		{
@@ -342,16 +306,20 @@ const HAND := {
 			"apartment": {"floors": [5, 10], "palette": ["efe6d6", "e3d2bc", "d8dfe4", "f2e2c4"]},
 			"tower": {"palette": ["7fa6c8", "9fb8cc", "c8d4dc", "5f86a8", "b0c4d4"]},
 		},
-		# 해협(남북으로 길게) + 만(서쪽에서 해협으로) + 남쪽 바다
 		"water":
-		[Rect2(200, -1600, 400, 3200), Rect2(-900, -200, 1100, 120), Rect2(-1600, 1150, 3200, 600)],
-		"canals": [],
-		"bridges": {"x": [-300.0, 0.0], "z": [-700.0, -1150.0]},
+		[
+			# 해협: S 자로 굽이치며 남북으로
+			{"kind": "ribbon", "pts": [Vector2(280, -1800), Vector2(500, -1200), Vector2(300, -560), Vector2(530, 40), Vector2(300, 620), Vector2(500, 1150), Vector2(420, 1800)], "w": 320.0, "meander": 60.0},
+			# 만: 서쪽 끝에서 굽이치며 해협으로
+			{"kind": "ribbon", "pts": [Vector2(-1000, -300), Vector2(-700, -200), Vector2(-350, -260), Vector2(-50, -230), Vector2(420, -150)], "w": 110.0, "meander": 30.0},
+			# 남쪽 바다 (들쭉날쭉 해안)
+			{"kind": "poly", "pts": [Vector2(-1800, 1120), Vector2(-1100, 1190), Vector2(-600, 1110), Vector2(-150, 1210), Vector2(300, 1150), Vector2(800, 1240), Vector2(1300, 1160), Vector2(1800, 1210), Vector2(1800, 1900), Vector2(-1800, 1900)]},
+		],
 		"ferries":
 		[
-			[Vector2(190, 120), Vector2(610, 330)],
-			[Vector2(190, -240), Vector2(610, -480)],
-			[Vector2(190, -880), Vector2(610, -880)]
+			[Vector2(220, 260), Vector2(640, 420)],
+			[Vector2(220, -420), Vector2(640, -460)],
+			[Vector2(250, 940), Vector2(700, 1000)]
 		],
 		"hills":
 		[
@@ -360,86 +328,28 @@ const HAND := {
 			{"pos": Vector2(-180, 760), "r": 160.0, "h": 22.0},
 			{"pos": Vector2(-650, 820), "r": 200.0, "h": 28.0},
 			{"pos": Vector2(-950, 520), "r": 180.0, "h": 24.0},
-			{"pos": Vector2(-300, -470), "r": 260.0, "h": 42.0},
-			{"pos": Vector2(950, -900), "r": 320.0, "h": 70.0},
-			{"pos": Vector2(1050, 250), "r": 220.0, "h": 26.0},
+			{"pos": Vector2(-300, -500), "r": 260.0, "h": 42.0},
+			{"pos": Vector2(1000, -900), "r": 320.0, "h": 70.0},
+			{"pos": Vector2(1100, 250), "r": 220.0, "h": 26.0},
 		],
-		"trams":
-		[
-			{"v": false, "c": 180.0, "a": -1200.0, "b": 200.0},
-			{"v": true, "c": -300.0, "a": -80.0, "b": 1150.0}
-		],
-		"parks": [Rect2(-1200, -1150, 300, 250), Rect2(850, -1300, 250, 400)],
-		"plazas": [Rect2(-330, 300, 80, 80)],
+		"parks": [{"at": Vector2(-1000, -950), "r": 150.0}, {"at": Vector2(1000, -1150), "r": 170.0}],
+		"plazas": [{"at": Vector2(-260, 680), "r": 36.0}, {"at": Vector2(820, 900), "r": 30.0}],
 		"landmarks":
 		[
-			{
-				"kind": "stadium",
-				"name": "업무지구 경기장",
-				"pos": Vector2(-450, -1020),
-				"size": Vector3(150, 30, 110),
-				"color": "d9a03a"
-			},
-			{
-				"kind": "stadium",
-				"name": "언덕 경기장",
-				"pos": Vector2(-760, -560),
-				"size": Vector3(120, 24, 90),
-				"color": "c0392b"
-			},
-			{
-				"kind": "stadium",
-				"name": "동쪽 해안 경기장",
-				"pos": Vector2(980, 560),
-				"size": Vector3(140, 28, 100),
-				"color": "2c6fd1"
-			},
-			{
-				"kind": "stadium",
-				"name": "성벽 경기장",
-				"pos": Vector2(-1050, 880),
-				"size": Vector3(110, 20, 80),
-				"color": "2e9e5b"
-			},
-			{
-				"kind": "mosque",
-				"name": "큰 사원",
-				"pos": Vector2(-150, 330),
-				"size": Vector3(46, 34, 46),
-				"color": "e8e0d0"
-			},
-			{
-				"kind": "mosque",
-				"name": "언덕 사원",
-				"pos": Vector2(-560, 690),
-				"size": Vector3(36, 28, 36),
-				"color": "ece4d4"
-			},
-			{
-				"kind": "mosque",
-				"name": "해안 사원",
-				"pos": Vector2(720, -560),
-				"size": Vector3(32, 26, 32),
-				"color": "efe8dc"
-			},
-			{
-				"kind": "bazaar",
-				"name": "큰 시장",
-				"pos": Vector2(-450, 40),
-				"size": Vector3(110, 10, 70),
-				"color": "d9b07a"
-			},
-			{
-				"kind": "tower",
-				"name": "언덕 망루",
-				"pos": Vector2(-120, -320),
-				"size": Vector3(12, 46, 12),
-				"color": "c9b89a"
-			},
+			{"kind": "stadium", "name": "업무지구 경기장", "pos": Vector2(-450, -1000), "size": Vector3(150, 30, 110), "color": "d9a03a"},
+			{"kind": "stadium", "name": "언덕 경기장", "pos": Vector2(-780, -470), "size": Vector3(120, 24, 90), "color": "c0392b"},
+			{"kind": "stadium", "name": "동쪽 해안 경기장", "pos": Vector2(1050, 560), "size": Vector3(140, 28, 100), "color": "2c6fd1"},
+			{"kind": "stadium", "name": "성벽 경기장", "pos": Vector2(-1050, 850), "size": Vector3(110, 20, 80), "color": "2e9e5b"},
+			{"kind": "mosque", "name": "큰 사원", "pos": Vector2(-150, 330), "size": Vector3(46, 34, 46), "color": "e8e0d0"},
+			{"kind": "mosque", "name": "언덕 사원", "pos": Vector2(-560, 690), "size": Vector3(36, 28, 36), "color": "ece4d4"},
+			{"kind": "mosque", "name": "해안 사원", "pos": Vector2(740, -560), "size": Vector3(32, 26, 32), "color": "efe8dc"},
+			{"kind": "bazaar", "name": "큰 시장", "pos": Vector2(-470, 60), "size": Vector3(110, 10, 70), "color": "d9b07a"},
+			{"kind": "tower", "name": "언덕 망루", "pos": Vector2(-160, -470), "size": Vector3(12, 46, 12), "color": "c9b89a"},
 		],
 		"speed": {"avenue": 50, "street": 30},
 	},
-	# 비교용: 평지 반듯한 격자, 붉은 벽돌 공장·연립주택 줄, 운하, 흐린 하늘, 트램
+	# 비교용: 평지, 곧은 큰길 격자 + 구역마다 몇 도씩 돌아간 작은 길, 외곽은 살짝 굽음.
+	# 붉은 벽돌 공장·연립주택 줄, 운하, 흐린 하늘, 트램
 	"맨체스터":
 	{
 		"name": "맨체스터",
@@ -456,85 +366,50 @@ const HAND := {
 			"roofs": ["4a4f5a", "5a5f6a", "3e434c"],
 			"transit": ["tram"],
 			"props": ["lamp", "bollard", "phonebox", "bin", "tree"],
-			"sky":
-			{
-				"sky": "9aaabb",
-				"horizon": "d2d6da",
-				"sun": "e4e8ee",
-				"fog": 0.0032,
-				"sun_pitch": -32.0
-			},
-			"clothing":
-			["2c3e50", "34495e", "7f8c8d", "6d4c41", "1a237e", "95a5a6", "263238", "b71c1c"],
+			"sky": {"sky": "9aaabb", "horizon": "d2d6da", "sun": "e4e8ee", "fog": 0.0032, "sun_pitch": -32.0},
+			"clothing": ["2c3e50", "34495e", "7f8c8d", "6d4c41", "1a237e", "95a5a6", "263238", "b71c1c"],
 		},
-		"avenues_x": [-900.0, -600.0, -300.0, 0.0, 300.0, 600.0, 900.0],
-		"avenues_z": [-900.0, -600.0, -300.0, 0.0, 300.0, 600.0, 900.0],
+		"avenues": _grid_avenues([-900.0, -600.0, -300.0, 0.0, 300.0, 600.0, 900.0], 1100.0, [3, 9]),
 		"districts":
 		[
-			{
-				"id": "centre",
-				"rect": Rect2(-300, -300, 600, 600),
-				"zone": "downtown",
-				"street": 60.0
-			},
-			{"id": "mills", "rect": Rect2(300, -900, 900, 900), "zone": "mill", "street": 75.0},
-			{
-				"id": "terraces",
-				"rect": Rect2(-1200, 0, 900, 1200),
-				"zone": "terrace",
-				"street": 45.0
-			},
-			{"id": "south", "rect": Rect2(-300, 300, 1500, 900), "zone": "terrace", "street": 45.0},
-			{"id": "default", "zone": "shop", "street": 60.0},
+			{"id": "centre", "at": Vector2(0, 0), "w": 1.2, "zone": "downtown", "pattern": "grid", "angle": 0.0, "street": 60.0},
+			{"id": "mills", "at": Vector2(700, -600), "zone": "mill", "pattern": "grid", "angle": 4.0, "street": 75.0},
+			{"id": "terraces", "at": Vector2(-700, 500), "zone": "terrace", "pattern": "grid", "angle": -6.0, "street": 45.0, "bend": 0.06},
+			{"id": "south", "at": Vector2(550, 700), "zone": "terrace", "pattern": "grid", "angle": 7.0, "street": 45.0, "bend": 0.06},
+			{"id": "west", "at": Vector2(-800, -650), "zone": "shop", "pattern": "grid", "angle": 11.0, "street": 60.0, "bend": 0.14},
+			{"id": "north", "at": Vector2(0, -1000), "zone": "house", "pattern": "grid", "angle": -9.0, "street": 55.0, "bend": 0.16},
 		],
-		"zones":
-		{
-			"downtown":
-			{"floors": [4, 9], "palette": ["b5523a", "c9b8a0", "8f9aa3", "a8452f", "d6cfc2"]}
-		},
-		"water": [],
-		"canals":
+		"zones": {"downtown": {"floors": [4, 9], "palette": ["b5523a", "c9b8a0", "8f9aa3", "a8452f", "d6cfc2"]}},
+		"water":
 		[
-			{"v": false, "c": 330.0, "a": -1200.0, "b": 1200.0, "w": 12.0},
-			{"v": true, "c": 660.0, "a": -1200.0, "b": 300.0, "w": 12.0}
+			{"kind": "ribbon", "pts": [Vector2(-1300, 450), Vector2(1300, 450)], "w": 12.0, "meander": 14.0},
+			{"kind": "ribbon", "pts": [Vector2(750, -1300), Vector2(750, 450)], "w": 12.0, "meander": 14.0},
 		],
-		"bridges": {"x": [], "z": []},
 		"ferries": [],
 		"hills": [],
-		"trams":
-		[
-			{"v": true, "c": 0.0, "a": -900.0, "b": 900.0},
-			{"v": false, "c": -300.0, "a": -900.0, "b": 900.0}
-		],
-		"parks": [Rect2(-900, -900, 300, 300), Rect2(600, 600, 300, 300)],
-		"plazas": [Rect2(80, -130, 70, 70)],
+		"parks": [{"at": Vector2(-750, -800), "r": 120.0}, {"at": Vector2(-350, 900), "r": 110.0}],
+		"plazas": [{"at": Vector2(120, -110), "r": 30.0}],
 		"landmarks":
 		[
-			{
-				"kind": "stadium",
-				"name": "서쪽 경기장",
-				"pos": Vector2(-750, -450),
-				"size": Vector3(150, 30, 110),
-				"color": "c0392b"
-			},
-			{
-				"kind": "stadium",
-				"name": "동쪽 경기장",
-				"pos": Vector2(750, 750),
-				"size": Vector3(140, 28, 100),
-				"color": "4aa3df"
-			},
-			{
-				"kind": "hall",
-				"name": "시청",
-				"pos": Vector2(150, -220),
-				"size": Vector3(50, 22, 40),
-				"color": "b9a58a"
-			},
+			{"kind": "stadium", "name": "서쪽 경기장", "pos": Vector2(-750, -450), "size": Vector3(150, 30, 110), "color": "c0392b"},
+			{"kind": "stadium", "name": "동쪽 경기장", "pos": Vector2(750, 750), "size": Vector3(140, 28, 100), "color": "4aa3df"},
+			{"kind": "hall", "name": "시청", "pos": Vector2(150, -220), "size": Vector3(50, 22, 40), "color": "b9a58a"},
 		],
 		"speed": {"avenue": 50, "street": 30},
 	},
 }
+
+
+static func _grid_avenues(lines: Array, reach: float, trams := []) -> Array:
+	## 곧은 큰길 격자 (x 줄 다음 z 줄). trams: 트램이 다니는 큰길 번호
+	var out := []
+	for v in lines:
+		out.append({"pts": [Vector2(v, -reach), Vector2(v, reach)], "straight": true, "bridge": false})
+	for v in lines:
+		out.append({"pts": [Vector2(-reach, v), Vector2(reach, v)], "straight": true, "bridge": false})
+	for i in trams:
+		out[i].tram = true
+	return out
 
 
 static func get_def(city: String, country := "") -> Dictionary:
@@ -576,127 +451,81 @@ static func _auto(city: String, country: String) -> Dictionary:
 	var half := size / 2
 	var terrain: String = ["river", "coast", "hills", "flat", "canal"][rng.randi() % 5]
 	var roads: String = "grid" if rng.randf() < 0.45 else "organic"
-	var ax: Array = [0.0]
-	var az: Array = [0.0]
+	var grid := roads == "grid"
+	var lines: Array = [0.0]  # 큰길 위치 (x, z 같이 씀)
 	var spacing := rng.randf_range(220, 340)
-	for arr in [ax, az]:
-		for s in [-1.0, 1.0]:
-			var p := 0.0
-			while true:
-				p += spacing if roads == "grid" else rng.randf_range(180, 360)
-				if p > half - 120:
-					break
-				arr.append(p * s)
-		arr.sort()
-	var zones := [
-		"downtown",
-		"shop",
-		"oldtown",
-		"apartment",
-		"house",
-		"villa",
-		"industrial",
-		"terrace",
-		"mill",
-		"tower"
-	]
-	var center_zone := "oldtown" if roads == "organic" else "downtown"
+	for s in [-1.0, 1.0]:
+		var p := 0.0
+		while true:
+			p += spacing if grid else rng.randf_range(180, 360)
+			if p > half - 120:
+				break
+			lines.append(p * s)
+	lines.sort()
+	var avenues := _grid_avenues(lines, half - 40, [0] if rng.randf() < 0.5 else [])
+	for i in avenues.size():
+		avenues[i].straight = grid
+		avenues[i].bridge = terrain == "river" and i < lines.size() and i % 2 == 0  # 강을 건너는 남북 큰길 일부
+	if not grid:  # 대각선 큰길 하나
+		var a := rng.randf() * TAU
+		avenues.append({"pts": [Vector2.from_angle(a) * half * 0.9, Vector2.ZERO.lerp(Vector2.from_angle(a) * half, 0.15)]})
+	var zones := ["downtown", "shop", "oldtown", "apartment", "house", "villa", "industrial", "terrace", "mill", "tower"]
+	var base_angle := rng.randf_range(-15, 15)
 	var districts := [
 		{
 			"id": "center",
-			"rect": Rect2(-280, -260, 560, 520),
-			"zone": center_zone,
-			"street": 34.0 if roads == "organic" else 60.0
+			"at": Vector2.ZERO,
+			"w": 1.3,
+			"zone": "oldtown" if not grid else "downtown",
+			"pattern": "organic" if not grid else "grid",
+			"angle": 0.0,
+			"street": 34.0 if not grid else 60.0,
+			"rh": 2.8 if not grid else 4.0,
 		}
 	]
-	for i in 5:
+	for i in 6:
 		var z: String = zones[1 + rng.randi() % (zones.size() - 1)]
-		var c := Vector2(rng.randf_range(-half, half), rng.randf_range(-half, half))
-		var w := rng.randf_range(400, 900)
-		var d := {"id": "d%d" % i, "rect": Rect2(c.x - w / 2, c.y - w / 2, w, w), "zone": z}
-		d.street = (
-			{"oldtown": 34.0, "industrial": 0.0, "villa": 90.0, "tower": 110.0, "terrace": 45.0}
-			. get(z, rng.randf_range(55, 85))
-		)
+		var at := Vector2(rng.randf_range(-half, half), rng.randf_range(-half, half)) * 0.85
+		var d := {"id": "d%d" % i, "at": at, "zone": z, "angle": base_angle + rng.randf_range(-12, 12) * (0.6 if grid else 2.5)}
+		d.pattern = "grid" if grid or z in ["industrial", "tower", "apartment"] else "organic"
+		if grid:
+			d.bend = rng.randf_range(0.0, 0.15)
+		d.street = {"oldtown": 34.0, "industrial": 0.0, "villa": 90.0, "tower": 110.0, "terrace": 45.0}.get(z, rng.randf_range(55, 85))
 		if z == "oldtown":
 			d.rh = 2.8
 		districts.append(d)
-	districts.append(
-		{"id": "default", "zone": "shop" if rng.randf() < 0.5 else "house", "street": 60.0}
-	)
+	var plazas := []
+	if rng.randf() < 0.5:  # 방사형 광장 동네
+		var at := Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(350, half * 0.6)
+		var r := rng.randf_range(24, 40)
+		districts.append({"id": "plaza", "at": at, "w": 1.5, "zone": "shop", "pattern": "radial", "angle": rng.randf() * 30, "street": rng.randf_range(32, 46), "rh": 3.2, "spokes": [6, 8, 10, 12][rng.randi() % 4]})
+		plazas.append({"at": at, "r": r})
 	var water: Array = []
-	var canals: Array = []
-	var bridges := {"x": [], "z": []}
 	var hills: Array = []
 	match terrain:
-		"river":  # 도시를 가로지르는 강 (남북 큰길 일부가 다리)
-			var k := az.size() - 2 if az.size() > 3 else az.size() - 1
-			water.append(Rect2(-half - 200, az[k] + 1, size + 400, 150))
-			bridges.x = ax.filter(func(v): return int(v / 10) % 2 == 0)
+		"river":  # 도시를 가로지르는 굽은 강 (남북 큰길 일부가 다리)
+			var z0: float = lines[lines.size() - 2] + 130.0 if lines.size() > 3 else half * 0.5
+			water.append({"kind": "ribbon", "pts": [Vector2(-half - 200, z0), Vector2(0, z0 + rng.randf_range(-60, 60)), Vector2(half + 200, z0)], "w": rng.randf_range(110, 170), "meander": rng.randf_range(30, 70)})
 		"coast":
-			water.append(Rect2(-half - 200, az[az.size() - 1] + 1, size + 400, 800))
+			var zc: float = lines[lines.size() - 1] + 80.0
+			water.append({"kind": "poly", "pts": [Vector2(-half - 300, zc), Vector2(-half * 0.3, zc + rng.randf_range(-60, 60)), Vector2(half * 0.4, zc + rng.randf_range(-60, 60)), Vector2(half + 300, zc), Vector2(half + 300, half + 900), Vector2(-half - 300, half + 900)]})
 		"canal":
-			canals.append(
-				{
-					"v": false,
-					"c": az[1] + 30.0 if az.size() > 2 else 300.0,
-					"a": -half,
-					"b": half,
-					"w": 12.0
-				}
-			)
+			var zk: float = lines[1] + 140.0 if lines.size() > 2 else 300.0
+			water.append({"kind": "ribbon", "pts": [Vector2(-half - 100, zk), Vector2(half + 100, zk)], "w": 12.0, "meander": 14.0})
 	if terrain == "hills" or rng.randf() < 0.4:
 		for i in 4:
-			var hp := Vector2(rng.randf_range(-half, half), rng.randf_range(-half, half))
-			hills.append({"pos": hp, "r": rng.randf_range(150, 300), "h": rng.randf_range(15, 45)})
+			hills.append({"pos": Vector2(rng.randf_range(-half, half), rng.randf_range(-half, half)), "r": rng.randf_range(150, 300), "h": rng.randf_range(15, 45)})
 	var stadiums := []
 	for i in 3:
-		var sp := Vector2(
-			rng.randf_range(-half + 200, half - 200), rng.randf_range(-half + 200, -200)
-		)
-		var col := (
-			"%02x%02x%02x"
-			% [rng.randi_range(40, 220), rng.randi_range(40, 220), rng.randi_range(40, 220)]
-		)
-		stadiums.append(
-			{
-				"kind": "stadium",
-				"name": "경기장 %d" % (i + 1),
-				"pos": sp,
-				"size": Vector3(130, 24, 95),
-				"color": col
-			}
-		)
+		var col := "%02x%02x%02x" % [rng.randi_range(40, 220), rng.randi_range(40, 220), rng.randi_range(40, 220)]
+		stadiums.append({"kind": "stadium", "name": "경기장 %d" % (i + 1), "pos": Vector2(rng.randf_range(-half + 200, half - 200), rng.randf_range(-half + 200, -200)), "size": Vector3(130, 24, 95), "color": col})
 	var marks: Array = co.get("marks", ["cathedral", "hall"])
 	var others := []
-	var mark_size := {
-		"cathedral": Vector3(24, 28, 40),
-		"hall": Vector3(44, 20, 36),
-		"tower": Vector3(12, 44, 12),
-		"mosque": Vector3(36, 28, 36),
-		"bazaar": Vector3(90, 10, 60),
-		"market": Vector3(40, 10, 30)
-	}
-	var mark_name := {
-		"cathedral": "성당",
-		"hall": "시청",
-		"tower": "탑",
-		"mosque": "사원",
-		"bazaar": "시장",
-		"market": "시장"
-	}
+	var mark_size := {"cathedral": Vector3(24, 28, 40), "hall": Vector3(44, 20, 36), "tower": Vector3(12, 44, 12), "mosque": Vector3(36, 28, 36), "bazaar": Vector3(90, 10, 60), "market": Vector3(40, 10, 30)}
+	var mark_name := {"cathedral": "성당", "hall": "시청", "tower": "탑", "mosque": "사원", "bazaar": "시장", "market": "시장"}
 	for k in 2:  # 도심 랜드마크 둘 (나라 경향에서 고름)
 		var kind: String = marks[rng.randi() % marks.size()]
-		var pos := Vector2(150, -130) if k == 0 else Vector2(-170, 150)
-		others.append(
-			{
-				"kind": kind,
-				"name": "%s %d" % [mark_name[kind], k + 1],
-				"pos": pos,
-				"size": mark_size[kind],
-				"color": "efe4cc"
-			}
-		)
+		others.append({"kind": kind, "name": "%s %d" % [mark_name[kind], k + 1], "pos": Vector2(150, -130) if k == 0 else Vector2(-170, 150), "size": mark_size[kind], "color": "efe4cc"})
 	# 정체성: 같은 나라 도시끼리도 갈리게 이름 해시로 흔든다
 	var sky: Dictionary = SKIES[co.sky].duplicate()
 	sky.sun_pitch = sky.sun_pitch + rng.randf_range(-8, 8)
@@ -706,13 +535,7 @@ static func _auto(city: String, country: String) -> Dictionary:
 	var palette := []
 	for w in co.walls:
 		var wc := Color(w)
-		palette.append(
-			(
-				Color
-				. from_hsv(fposmod(wc.h + shift, 1.0), wc.s, clampf(wc.v + vshift, 0.2, 1.0))
-				. to_html(false)
-			)
-		)
+		palette.append(Color.from_hsv(fposmod(wc.h + shift, 1.0), wc.s, clampf(wc.v + vshift, 0.2, 1.0)).to_html(false))
 	var tones := [
 		["c0392b", "e67e22", "f1c40f", "f5f0e6", "16a085", "8e44ad"],
 		["2c3e50", "34495e", "7f8c8d", "263238", "6d4c41", "95a5a6"],
@@ -727,10 +550,7 @@ static func _auto(city: String, country: String) -> Dictionary:
 			props.append(pr)
 	var skyline: float = [0.6, 1.0, 1.0, 1.6][rng.randi() % 4]  # 낮은 도시 · 보통 · 고층
 	if skyline > 1.2:
-		districts.insert(
-			0,
-			{"id": "towers", "rect": Rect2(-1000, -900, 700, 500), "zone": "tower", "street": 110.0}
-		)
+		districts.append({"id": "towers", "at": Vector2(-half * 0.55, -half * 0.55), "zone": "tower", "pattern": "grid", "angle": base_angle, "street": 110.0})
 	var transit: Array = [["tram"], ["metro"], ["tram", "metro"], []][rng.randi() % 4]
 	return {
 		"name": city,
@@ -741,7 +561,7 @@ static func _auto(city: String, country: String) -> Dictionary:
 		{
 			"terrain": terrain,
 			"roads": roads,
-			"curve": rng.randf_range(18, 40) if roads == "organic" else 0.0,
+			"curve": rng.randf_range(18, 40) if not grid else 0.0,
 			"height_mul": skyline * rng.randf_range(0.9, 1.1),
 			"palette": palette,
 			"roofs": co.roofs,
@@ -750,19 +570,14 @@ static func _auto(city: String, country: String) -> Dictionary:
 			"sky": sky,
 			"clothing": tones[rng.randi() % tones.size()],
 		},
-		"avenues_x": ax,
-		"avenues_z": az,
+		"avenues": avenues,
 		"districts": districts,
 		"zones": {},
 		"water": water,
-		"canals": canals,
-		"bridges": bridges,
 		"ferries": [],
 		"hills": hills,
-		"trams": [],
-		"parks":
-		[Rect2(rng.randf_range(-half, half - 300), rng.randf_range(-half, half - 300), 300, 240)],
-		"plazas": [],
+		"parks": [{"at": Vector2(rng.randf_range(-half, half), rng.randf_range(-half, half)) * 0.7, "r": rng.randf_range(90, 150)}],
+		"plazas": plazas,
 		"landmarks": stadiums + others,
 		"speed": {"avenue": 50, "street": 30},
 	}

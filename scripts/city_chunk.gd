@@ -1,6 +1,5 @@
 extends RefCounted
 ## 근처만 로드하는 청크(128m): 차선·횡단보도, 창문·간판·글씨, 거리 소품·나무, 주차 차, 충돌, 오클루더.
-## 좌표는 설계 좌표 (city_batch 가 휜 월드로 옮김). 충돌 상자·글씨는 city.shape / city.label 이 옮긴다.
 
 const CityDraw := preload("res://scripts/city_draw.gd")
 const Batch := preload("res://scripts/city_batch.gd")
@@ -29,18 +28,14 @@ static func build(c: Node3D, key: Vector2i) -> Node3D:
 	for k in gen.chunk_lots.get(key, []):
 		var l: Dictionary = gen.lots[k]
 		_lot(c, l, node, detail, b.obox, crng)
-		var lr: Rect2 = l.r
 		var y0: float = l.top + l.fh if l.enter == "seamless" else l.base - 0.5
 		var top: float = l.top + l.h
-		c.shape(
-			body,
-			Vector3(lr.get_center().x, (y0 + top) / 2, lr.get_center().y),
-			Vector3(lr.size.x, top - y0, lr.size.y)
-		)
+		c.shape(body, Vector3(l.c.x, (y0 + top) / 2, l.c.y), Vector3(l.w, top - y0, l.d), l.yaw)
 		if l.h > 7:
-			_occluder_box(occ_v, occ_i, lr, l.base, top)
-	for k in gen.chunk_blocks.get(key, []):
-		_block(c, gen.blocks[k], cr, flat, b, body, crng)
+			_occluder_box(occ_v, occ_i, l, l.base, top)
+	for k in gen.chunk_parks.get(key, []):
+		_park(c, gen.parks[k], cr, flat, b, body, crng)
+	_yard_trees(c, cr, b, body, crng)
 	for k in gen.chunk_marks.get(key, []):
 		var m: Dictionary = gen.landmarks[k]
 		var mr: Rect2 = m.r
@@ -91,40 +86,28 @@ static func build(c: Node3D, key: Vector2i) -> Node3D:
 	return node
 
 
-static func _road(
-	c: Node3D,
-	r: Dictionary,
-	cr: Rect2,
-	flat: Batch,
-	b: Dictionary,
-	body: StaticBody3D,
-	crng: RandomNumberGenerator
-) -> void:
+static func _road(c: Node3D, r: Dictionary, cr: Rect2, flat: Batch, b: Dictionary, body: StaticBody3D, crng: RandomNumberGenerator) -> void:
 	var gen = c.gen
 	var white: Color = c._c(Color("f4f1ea"))
-	var yaw := 0.0 if r.v else PI / 2
-	var in0: float = (gen.node_rh[r.n0].x if r.v else gen.node_rh[r.n0].y) + r.sw + 0.5
-	var in1: float = (gen.node_rh[r.n1].x if r.v else gen.node_rh[r.n1].y) + r.sw + 0.5
-	var a: float = r.a + in0
-	var e: float = r.b - in1
+	var yaw: float = r.yaw
+	var nrm := Vector2(r.dir.y, -r.dir.x)
+	var cross0: bool = gen.node_edges[r.n0].size() >= 3
+	var cross1: bool = gen.node_edges[r.n1].size() >= 3
+	var a: float = (gen.node_r[r.n0] + r.sw + 0.5) if cross0 else 0.0
+	var e: float = r.len - ((gen.node_r[r.n1] + r.sw + 0.5) if cross1 else 0.0)
 	if r.cars:
 		var t := a + 1.5
 		while t < e - 1.5:  # 중앙선 점선
 			var p: Vector3 = c.pt(r, t, 0)
 			if cr.has_point(Vector2(p.x, p.z)):
-				flat.span(
-					c.ground(c.pt(r, t - 1.1, 0)) + Vector3(0, 0.07, 0),
-					c.ground(c.pt(r, t + 1.1, 0)) + Vector3(0, 0.07, 0),
-					0.22,
-					0.01,
-					white
-				)
+				flat.span(c.ground(c.pt(r, t - 1.1, 0)) + Vector3(0, 0.07, 0), c.ground(c.pt(r, t + 1.1, 0)) + Vector3(0, 0.07, 0), 0.22, 0.01, white)
 			t += 5.0
-		for end in [[r.a, r.n0, 1.0], [r.b, r.n1, -1.0]]:  # 교차로 앞 횡단보도
-			var cross_rh: float = gen.node_rh[end[1]].x if r.v else gen.node_rh[end[1]].y
-			if cross_rh <= 0 or r.bridge:
+		for end in [[0.0, r.n0, 1.0, cross0], [r.len, r.n1, -1.0, cross1]]:  # 교차로 앞 횡단보도
+			if not end[3] or r.bridge:
 				continue
-			var tt: float = end[0] + end[2] * (cross_rh + 1.6)
+			var tt: float = end[0] + end[2] * (gen.node_r[end[1]] + 1.6)
+			if tt < 0 or tt > r.len:
+				continue
 			var o: float = -r.rh + 0.7
 			while o < r.rh - 0.5:
 				var p: Vector3 = c.ground(c.pt(r, tt, o)) + Vector3(0, 0.07, 0)
@@ -136,35 +119,45 @@ static func _road(
 	# 인도 소품: 이 도시의 소품 목록을 돌아가며 (좁은 골목은 벽등)
 	var props: Array = c.ident.props
 	var narrow: bool = r.sw < 2 or r.kind == "alley"
+	var busy: bool = gen.district((r.p0 + r.p1) / 2).zone in ["oldtown", "shop"]
 	for side in [-1.0, 1.0]:
+		var face_yaw := atan2(-side * nrm.x, -side * nrm.y)  # 길 쪽을 본다
 		var t := a + 2.0
 		var k := 0
 		while t < e - 1.0:
 			var p: Vector3 = c.ground(c.pt(r, t, side * (r.rh + 0.9)))
-			if cr.has_point(Vector2(p.x, p.z)) and not c.reserved_at(p, 1.5):
+			if cr.has_point(Vector2(p.x, p.z)) and not c.reserved_at(p, 1.5) and not _on_lot(c, Vector2(p.x, p.z), 0.2):
 				if narrow:
-					if k % 2 == 0:
-						b.obox.box(
-							c.ground(c.pt(r, t, side * (r.rh + r.sw - 0.3))) + Vector3(0, 3.9, 0),
-							Vector3(0.4, 0.3, 0.4),
-							c._c(Color("fff0b3"))
-						)
-					elif "cat" in props and crng.randf() < 0.15:
+					var wall: Vector3 = c.pt(r, t, side * (r.rh + r.sw + 1.0))
+					if k % 2 == 0 and _on_lot(c, Vector2(wall.x, wall.z), 0.0):  # 벽등은 건물 벽이 있을 때만
+						b.obox.box(c.ground(c.pt(r, t, side * (r.rh + r.sw - 0.3))) + Vector3(0, 3.9, 0), Vector3(0.4, 0.3, 0.4), c._c(Color("fff0b3")))
+					elif busy and crng.randf() < 0.45:  # 구시가지·상가 골목: 노점과 내놓은 물건
+						_stall(c, b.obox, body, c.ground(c.pt(r, t, side * (r.rh + 0.6))), yaw, crng)
+					elif crng.randf() < 0.5:
+						var clutter: Array = ["9a6a3a", "c8703a", "5f8f5a", "d9cbb0"]
+						var q: Vector3 = c.ground(c.pt(r, t, side * (r.rh + r.sw - 0.5)))
+						b.obox.box(q + Vector3(0, 0.3, 0), Vector3(0.6, 0.6, 0.6), c._c(Color(clutter[crng.randi() % clutter.size()])), yaw + crng.randf())
+					elif "cat" in props and crng.randf() < 0.3:
 						CityDraw.prop(c, "cat", p, yaw, b, body, crng)
 				elif r.kind == "avenue" and k % 4 == 3 and crng.randf() < 0.5:  # 주차된 차
-					_parked_car(
-						c, b.obox, body, c.ground(c.pt(r, t, side * (r.rh - 1.1))), yaw, crng
-					)
+					_parked_car(c, b.obox, body, c.ground(c.pt(r, t, side * (r.rh - 1.1))), yaw, crng)
 				else:
 					var kind: String = props[k % props.size()]
-					var lp: Vector3 = (
-						c.ground(c.pt(r, t, side * (r.rh + 0.5))) if kind == "lamp" else p
-					)
-					CityDraw.prop(
-						c, kind, lp, atan2(-side, 0) if r.v else atan2(0, -side), b, body, crng
-					)
+					var lp: Vector3 = c.ground(c.pt(r, t, side * (r.rh + 0.5))) if kind == "lamp" else p
+					CityDraw.prop(c, kind, lp, face_yaw, b, body, crng)
 			k += 1
-			t += 6.0 if not narrow else 9.0
+			t += 6.0 if not narrow else 4.5  # 좁은 길은 촘촘히
+
+
+static func _stall(c: Node3D, obox: Batch, body: StaticBody3D, p: Vector3, yaw: float, crng: RandomNumberGenerator) -> void:
+	## 골목 노점: 좌판 + 물건 + 색 차양
+	var goods: Array = ["e8505b", "f2a541", "6cbf5e", "f6d55c", "b58bd6"]
+	obox.box(p + Vector3(0, 0.45, 0), Vector3(1.0, 0.9, 1.8), c._c(Color("a8825a")), yaw)
+	obox.box(p + Vector3(0, 0.98, 0), Vector3(0.8, 0.16, 1.6), c._c(Color(goods[crng.randi() % goods.size()])), yaw)
+	obox.box(p + Vector3(0, 2.2, 0), Vector3(1.4, 0.1, 2.2), c._c(Color(BRIGHT[crng.randi() % BRIGHT.size()])), yaw)
+	for k in [-1.0, 1.0]:  # 차양 기둥
+		obox.box(p + Vector3(0, 1.1, 0) + Vector3(0, 0, k * 1.0).rotated(Vector3.UP, yaw), Vector3(0.08, 2.2, 0.08), c._c(Color("6a5040")), yaw)
+	c.shape(body, p + Vector3(0, 0.45, 0), Vector3(1.0, 0.9, 1.8), yaw)
 
 
 static func _parked_car(
@@ -176,113 +169,69 @@ static func _parked_car(
 	c.shape(body, p + Vector3(0, 0.7, 0), Vector3(1.8, 1.4, 4.2), yaw)
 
 
-static func _block(
-	c: Node3D,
-	blk: Dictionary,
-	cr: Rect2,
-	flat: Batch,
-	b: Dictionary,
-	body: StaticBody3D,
-	crng: RandomNumberGenerator
-) -> void:
-	var r: Rect2 = blk.r.intersection(cr)
-	if r.size.x < 2 or r.size.y < 2:
+static func _park(c: Node3D, pk: Dictionary, cr: Rect2, flat: Batch, b: Dictionary, body: StaticBody3D, crng: RandomNumberGenerator) -> void:
+	var at: Vector2 = pk.at
+	var r: float = pk.r
+	var box := Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2).intersection(cr)
+	if box.size.x < 2 or box.size.y < 2:
 		return
-	var bc: Vector2 = blk.r.get_center()
-	match blk.kind:
-		"park":  # 나무 많이 + 산책길
-			for i in int(r.get_area() / 90.0):
-				var p := Vector3(
-					crng.randf_range(r.position.x, r.end.x),
-					0,
-					crng.randf_range(r.position.y, r.end.y)
-				)
-				if absf(p.x - bc.x) > 2.5 and absf(p.z - bc.y) > 2.5:
-					c.tree(c.ground(p), crng.randf_range(0.9, 1.5), b.trunk, b.crown, body, crng)
-			if cr.has_point(bc):
-				var y: float = c.surface_y(bc)
-				flat.box(
-					Vector3(bc.x, y + 0.035, bc.y),
-					Vector3(blk.r.size.x, 0.02, 3),
-					c._c(Color("e4d6b8"))
-				)
-				flat.box(
-					Vector3(bc.x, y + 0.035, bc.y),
-					Vector3(3, 0.02, blk.r.size.y),
-					c._c(Color("e4d6b8"))
-				)
-		"plaza":  # 분수 + 벤치 + 가로등·노점 + 가장자리 나무
-			var y: float = c.surface_y(bc)
-			if cr.has_point(bc):
-				b.obox.box(
-					Vector3(bc.x, y + 0.4, bc.y), Vector3(10, 0.8, 10), c._c(Color("cfc6b4"))
-				)
-				flat.box(Vector3(bc.x, y + 0.82, bc.y), Vector3(9, 0.02, 9), c._c(Color("6fb8e8")))
-				b.obox.box(
-					Vector3(bc.x, y + 2.0, bc.y), Vector3(1.2, 2.4, 1.2), c._c(Color("e8dcc0"))
-				)
-				c.shape(body, Vector3(bc.x, y + 0.5, bc.y), Vector3(10, 1, 10))
+	var y: float = c.surface_y(at)
+	match pk.kind:
+		"park":  # 나무 많이 + 십자 산책길
+			for i in int(box.get_area() / 90.0):
+				var p := Vector2(crng.randf_range(box.position.x, box.end.x), crng.randf_range(box.position.y, box.end.y))
+				if p.distance_to(at) < r - 3 and absf(p.x - at.x) > 2.5 and absf(p.y - at.y) > 2.5:
+					c.tree(c.ground(Vector3(p.x, 0, p.y)), crng.randf_range(0.9, 1.5), b.trunk, b.crown, body, crng)
+			if cr.has_point(at):
+				flat.box(Vector3(at.x, y + 0.035, at.y), Vector3(r * 2 - 4, 0.02, 3), c._c(Color("e4d6b8")))
+				flat.box(Vector3(at.x, y + 0.035, at.y), Vector3(3, 0.02, r * 2 - 4), c._c(Color("e4d6b8")))
+		"plaza":  # 분수 + 벤치 + 가장자리 가로등·노점·나무
+			if cr.has_point(at):
+				b.obox.box(Vector3(at.x, y + 0.4, at.y), Vector3(10, 0.8, 10), c._c(Color("cfc6b4")))
+				flat.box(Vector3(at.x, y + 0.82, at.y), Vector3(9, 0.02, 9), c._c(Color("6fb8e8")))
+				b.obox.box(Vector3(at.x, y + 2.0, at.y), Vector3(1.2, 2.4, 1.2), c._c(Color("e8dcc0")))
+				c.shape(body, Vector3(at.x, y + 0.5, at.y), Vector3(10, 1, 10))
 				for i in 8:
 					var a := i * TAU / 8
-					CityDraw.prop(
-						c,
-						"bench",
-						Vector3(bc.x, y, bc.y) + Vector3(sin(a), 0, cos(a)) * 9.0,
-						a,
-						b,
-						body,
-						crng
-					)
-			var gx := snappedf(r.position.x, 24.0) + 12.0
-			while gx < r.end.x:
-				var gz := snappedf(r.position.y, 24.0) + 12.0
-				while gz < r.end.y:
-					var gp: Vector3 = c.ground(Vector3(gx, 0, gz))
-					if (
-						blk.r.grow(-3).has_point(Vector2(gx, gz))
-						and Vector2(gx, gz).distance_to(bc) > 14
-					):
-						if crng.randf() < 0.25:
-							b.obox.box(
-								gp + Vector3(0, 0.5, 0),
-								Vector3(2.4, 1.0, 1.4),
-								c._c(Color("e9dcc6"))
-							)
-							b.obox.box(
-								gp + Vector3(0, 2.3, 0),
-								Vector3(2.8, 0.2, 1.8),
-								c._c(Color(BRIGHT[crng.randi() % BRIGHT.size()]))
-							)
-							c.shape(body, gp + Vector3(0, 0.5, 0), Vector3(2.4, 1.0, 1.4))
-						else:
-							CityDraw.prop(c, "lamp", gp, 0.0, b, body, crng)
-					gz += 24.0
-				gx += 24.0
-			var t := r.position.x + 4
-			while t < r.end.x - 2:
-				for z in [blk.r.position.y + 2.5, blk.r.end.y - 2.5]:
-					if r.has_point(Vector2(t, z)):
-						c.tree(c.ground(Vector3(t, 0, z)), 1.0, b.trunk, b.crown, body, crng)
-				t += 12.0
-		"lots":  # 블록 안마당 나무 몇 그루
-			for i in int(r.get_area() / 700.0):
-				var p := Vector2(
-					crng.randf_range(r.position.x, r.end.x), crng.randf_range(r.position.y, r.end.y)
-				)
-				if not _on_lot(c, p, 2.5):
-					c.tree(
-						c.ground(Vector3(p.x, 0, p.y)),
-						crng.randf_range(0.9, 1.3),
-						b.trunk,
-						b.crown,
-						body,
-						crng
-					)
+					CityDraw.prop(c, "bench", Vector3(at.x, y, at.y) + Vector3(sin(a), 0, cos(a)) * 9.0, a, b, body, crng)
+			var n := int(TAU * (r - 4) / 12.0)
+			for i in n:  # 둘레: 나무와 노점·가로등이 번갈아
+				var a := TAU * i / n
+				var p := at + Vector2.from_angle(a) * (r - 4)
+				if not cr.has_point(p):
+					continue
+				var gp: Vector3 = c.ground(Vector3(p.x, 0, p.y))
+				if i % 3 == 0:
+					c.tree(gp, 1.0, b.trunk, b.crown, body, crng)
+				elif crng.randf() < 0.4:
+					b.obox.box(gp + Vector3(0, 0.5, 0), Vector3(2.4, 1.0, 1.4), c._c(Color("e9dcc6")), -a)
+					b.obox.box(gp + Vector3(0, 2.3, 0), Vector3(2.8, 0.2, 1.8), c._c(Color(BRIGHT[crng.randi() % BRIGHT.size()])), -a)
+					c.shape(body, gp + Vector3(0, 0.5, 0), Vector3(2.4, 1.0, 1.4), -a)
+				else:
+					CityDraw.prop(c, "lamp", gp, 0.0, b, body, crng)
+
+
+static func _yard_trees(c: Node3D, cr: Rect2, b: Dictionary, body: StaticBody3D, crng: RandomNumberGenerator) -> void:
+	## 건물 사이 빈 땅(블록 안마당)에 나무 몇 그루: 부지·길·물·광장이 아닌 곳만
+	var gen = c.gen
+	for i in int(cr.get_area() / 600.0):
+		var p := Vector2(crng.randf_range(cr.position.x, cr.end.x), crng.randf_range(cr.position.y, cr.end.y))
+		if not gen._free(p) or _on_lot(c, p, 2.0) or _near_road(gen, p, 2.0):
+			continue
+		c.tree(c.ground(Vector3(p.x, 0, p.y)), crng.randf_range(0.9, 1.3), b.trunk, b.crown, body, crng)
+
+
+static func _near_road(gen, p: Vector2, margin: float) -> bool:
+	for k in gen.road_near(p, 14.0):
+		var r: Dictionary = gen.roads[k]
+		if Geometry2D.get_closest_point_to_segment(p, r.p0, r.p1).distance_to(p) < r.rh + r.sw + margin:
+			return true
+	return false
 
 
 static func _on_lot(c: Node3D, p: Vector2, margin: float) -> bool:
 	for k in c.gen.chunk_lots.get(c.gen.chunk_of(p), []):
-		if c.gen.lots[k].r.grow(margin).has_point(p):
+		if c.gen.lot_has(c.gen.lots[k], p, margin):
 			return true
 	return false
 
@@ -291,7 +240,7 @@ static func _lot(
 	c: Node3D, l: Dictionary, node: Node3D, detail: Batch, obox: Batch, crng: RandomNumberGenerator
 ) -> void:
 	var f: Transform3D = c.face(l)
-	var w: float = c.lot_width(l)
+	var w: float = l.w
 	var fh: float = l.fh
 	var yaw := f.basis.get_euler().y
 	var lit: Color = c._c(Color("bfe0f2"))
@@ -356,20 +305,16 @@ static func _lot(
 			yaw
 		)
 	if l.zone == "mill" and crng.randf() < 0.3:  # 벽돌 공장 굴뚝
-		var lc: Vector2 = l.r.get_center()
+		var lc: Vector2 = l.c
 		obox.box(Vector3(lc.x, l.top + l.h + 6, lc.y), Vector3(2.2, 12, 2.2), c._c(Color("8a3b2a")))
 
 
-static func _occluder_box(
-	v: PackedVector3Array, idx: PackedInt32Array, r: Rect2, y0: float, y1: float
-) -> void:
+static func _occluder_box(v: PackedVector3Array, idx: PackedInt32Array, l: Dictionary, y0: float, y1: float) -> void:
 	var b := v.size()
-	var rr := r.grow(-0.3)  # 살짝 안쪽 (자기 면을 가리지 않게)
+	var u: Vector2 = l.u * (l.w / 2 - 0.3)  # 살짝 안쪽 (자기 면을 가리지 않게)
+	var w: Vector2 = Vector2(-l.u.y, l.u.x) * (l.d / 2 - 0.3)
 	for y in [y0, y1 - 0.3]:
-		for p in [
-			rr.position, Vector2(rr.end.x, rr.position.y), rr.end, Vector2(rr.position.x, rr.end.y)
-		]:
-			var w: Vector3 = Batch.to_world(Transform3D(Basis(), Vector3(p.x, y, p.y))).origin
-			v.append(w)
+		for p in [l.c - u - w, l.c + u - w, l.c + u + w, l.c - u + w]:
+			v.append(Vector3(p.x, y, p.y))
 	for q in [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7]]:
 		idx.append_array([b + q[0], b + q[1], b + q[2], b + q[0], b + q[2], b + q[3]])

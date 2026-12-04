@@ -1,6 +1,5 @@
 extends RefCounted
 ## 도시의 움직이는 것들: 행인(시간대별 수, 횡단보도 건너기, 감독 알아보기), 페리·트램 왕복.
-## 행인은 설계 좌표로 걷고, 노드 위치만 휜 월드로 옮긴다.
 
 const HAIRS := ["2b2018", "5a3a22", "d9b25a", "1a1a1a", "8a5a3c"]
 const WALK_CURVE := [
@@ -29,7 +28,8 @@ const WALK_CURVE := [
 	0.35,
 	0.15
 ]
-const MAX_WALKERS := 36
+const MAX_WALKERS := 60
+const BUSY := ["oldtown", "shop", "downtown"]  # 사람이 몰리는 구역 (행인을 여기 더 많이 둔다)
 const CROSS_P := 0.5  # 길 끝에서 건너편으로 건널 확률
 const RECOGNIZE_R := 5.0
 const SHOUTS := ["감독님!", "어제 경기 봤어요!", "사인해 주세요!", "이번 시즌 기대해요!", "힘내세요 감독님!"]
@@ -56,27 +56,27 @@ static func init(c: Node3D) -> void:
 			"seen": 0.0
 		}
 		c.walkers.append(w)
-		_place(c, w, c.plan_pos(), 0.0)
+		_place(c, w, c.player_pos(), 0.0)
 
 
 static func _place(c: Node3D, w: Dictionary, p: Vector3, min_d: float) -> void:
 	## 근처 인도 아무 곳에 다시 배치 (멀어진 행인 재활용)
 	var gen = c.gen
 	for tries in 12:
-		var off: Vector2 = Vector2.from_angle(c.rng.randf() * TAU) * c.rng.randf_range(min_d, 110.0)
+		var off: Vector2 = Vector2.from_angle(c.rng.randf() * TAU) * c.rng.randf_range(min_d, 90.0)
 		var rs: Array = gen.chunk_roads.get(gen.chunk_of(Vector2(p.x, p.z) + off), [])
 		if rs.is_empty():
 			continue
 		var k: int = rs[c.rng.randi() % rs.size()]
 		var r: Dictionary = gen.roads[k]
-		if r.b - r.a < 14 or r.bridge:
+		if r.len < 14 or r.bridge:
 			continue
+		if not gen.district((r.p0 + r.p1) / 2).zone in BUSY and c.rng.randf() < 0.6:
+			continue  # 주택가·공장가는 한산하게
 		var o: float = (r.rh + r.sw * 0.6) * (1 if c.rng.randf() < 0.5 else -1)
 		if r.kind == "alley":
 			o *= 0.3
-		var start: Vector3 = c.pt(
-			r, c.rng.randf_range(r.a + r.rh + r.sw + 1, r.b - r.rh - r.sw - 1), o
-		)
+		var start: Vector3 = c.pt(r, c.rng.randf_range(_cut(c, r, r.n0), r.len - _cut(c, r, r.n1)), o)
 		if start.distance_to(p) < min_d or c.reserved_at(start, 0.5):
 			continue
 		w.road = k
@@ -92,17 +92,22 @@ static func _side(c: Node3D, w: Dictionary, o: float) -> void:
 	## 길 한쪽 인도 끝에서 끝까지
 	var r: Dictionary = c.gen.roads[w.road]
 	w.o = o
-	w.a = c.pt(r, r.a + r.rh + r.sw + 1, o)
-	w.b = c.pt(r, r.b - r.rh - r.sw - 1, o)
+	w.a = c.pt(r, _cut(c, r, r.n0), o)
+	w.b = c.pt(r, r.len - _cut(c, r, r.n1), o)
+
+
+static func _cut(c: Node3D, r: Dictionary, n: int) -> float:
+	## 인도 끝 (교차로 모퉁이 앞). 길이 짧으면 가운데 근처까지
+	return minf(c.gen.node_r[n] + r.sw + 1.0, r.len * 0.4)
 
 
 static func _show(c: Node3D, w: Dictionary) -> void:
 	var n: Node3D = w.node
-	n.position = c.to_world(w.p)
+	n.position = w.p
 
 
 static func step(c: Node3D, delta: float, p: Vector3) -> void:
-	## p: 플레이어 (설계 좌표)
+	## p: 플레이어
 	var want := int(MAX_WALKERS * WALK_CURVE[int(c.hour) % 24])
 	for i in c.walkers.size():
 		var w: Dictionary = c.walkers[i]
@@ -124,7 +129,7 @@ static func step(c: Node3D, delta: float, p: Vector3) -> void:
 		var to: Vector3 = w.b if w.fwd else w.a
 		if not w.cross.is_empty():
 			if not w.cross.go:  # 차 신호가 빨강일 때만 건넌다
-				if c.traffic.light(w.cross.node, c.gen.roads[w.road].v) != 2:
+				if c.traffic.light(w.cross.node, c.traffic.phase_of(w.cross.node, c.gen.roads[w.road].dir)) != 2:
 					continue
 				w.cross.go = true
 			to = w.cross.to
@@ -142,8 +147,8 @@ static func step(c: Node3D, delta: float, p: Vector3) -> void:
 		w.phase += delta * w.speed * 6.0
 		np.y = c.surface_y(Vector2(np.x, np.z))
 		w.p = np
-		n.position = c.to_world(np) + Vector3(0, absf(sin(w.phase)) * 0.07, 0)  # 통통 걷기
-		n.rotation.y = atan2(-d.x, -d.z) + c.gen.warp_yaw(Vector2(np.x, np.z))
+		n.position = np + Vector3(0, absf(sin(w.phase)) * 0.07, 0)  # 통통 걷기
+		n.rotation.y = atan2(-d.x, -d.z)
 
 
 static func _start_cross(c: Node3D, w: Dictionary) -> bool:
@@ -153,13 +158,13 @@ static func _start_cross(c: Node3D, w: Dictionary) -> bool:
 	if not r.cars or not c.traffic.has_light(node) or c.rng.randf() > CROSS_P:
 		return false
 	var wp: Vector3 = w.p
-	var t: float = wp.z if r.v else wp.x
+	var t: float = (Vector2(wp.x, wp.z) - r.p0).dot(r.dir)
 	w.cross = {"node": node, "o": -w.o, "to": c.ground(c.pt(r, t, -w.o)), "go": false}
 	return true
 
 
 static func crossing_points(c: Node3D) -> Array:
-	## 지금 길 위를 건너는 행인 (설계 좌표) → 차가 앞에서 멈춘다
+	## 지금 길 위를 건너는 행인 → 차가 앞에서 멈춘다
 	var out := []
 	for w in c.walkers:
 		if w.node.visible and not w.cross.is_empty() and w.cross.go:
@@ -171,7 +176,7 @@ static func _recognize(c: Node3D, w: Dictionary, p: Vector3, delta: float) -> bo
 	## 감독을 알아본 행인: 멈춰서 쳐다보고 한마디 (명성이 높을수록 자주). recognized 신호 → 평판·이벤트 훅
 	if w.seen > 0:
 		w.seen -= delta
-		var d: Vector3 = c.to_world(p) - w.node.position
+		var d: Vector3 = p - w.node.position
 		w.node.rotation.y = atan2(-d.x, -d.z)
 		if w.seen <= 0 and w.has("bubble"):
 			w.bubble.queue_free()
@@ -219,7 +224,27 @@ static func transit_step(c: Node3D, delta: float) -> void:
 		var a: Vector3 = mv.a
 		var b: Vector3 = mv.b
 		var p: Vector3 = a.lerp(b, k)
+		var dir := b - a
+		if mv.has("path"):  # 트램: 굽은 큰길을 따라
+			var q := _along(mv.path, k)
+			p = Vector3(q[0].x, 0, q[0].y)
+			dir = Vector3(q[1].x, 0, q[1].y)
 		var n: Node3D = mv.node
-		n.position = c.to_world(p if mv.boat else c.ground(p))
-		var dir := (b - a) * (1.0 if u < 1.1 else -1.0)
-		n.rotation.y = atan2(-dir.x, -dir.z) + c.gen.warp_yaw(Vector2(p.x, p.z))
+		n.position = p if mv.boat else c.ground(p)
+		dir *= 1.0 if u < 1.1 else -1.0
+		n.rotation.y = atan2(-dir.x, -dir.z)
+
+
+static func _along(path: PackedVector2Array, k: float) -> Array:
+	## 꺾은선 위 비율 k 의 [점, 방향]
+	var total := 0.0
+	for i in path.size() - 1:
+		total += path[i].distance_to(path[i + 1])
+	var want := total * k
+	for i in path.size() - 1:
+		var seg := path[i].distance_to(path[i + 1])
+		if want <= seg or i == path.size() - 2:
+			var d := (path[i + 1] - path[i]) / maxf(seg, 0.001)
+			return [path[i] + d * minf(want, seg), d]
+		want -= seg
+	return [path[0], Vector2.UP]

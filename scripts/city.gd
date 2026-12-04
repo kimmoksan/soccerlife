@@ -4,7 +4,7 @@ extends Node3D
 ## - city_chunk: 근처만 로드(청크 128m: 창문·간판·글씨·소품·주차 차·충돌·오클루더)
 ## - city_life: 행인(횡단·감독 알아보기)·페리·트램 / traffic: NPC 차 / car: 내 차 / interiors: 실내
 ## - 근처 가게(SHELL_R 안)는 1층을 속이 빈 실내로 바꿔서 심리스로 들어간다. 나머지 건물 문은 페이드 실내.
-## 좌표: 배치는 축 정렬 '설계 좌표', 화면·물리는 휜 '월드 좌표' (gen.warp). 플레이어 위치는 to_plan 으로 바꿔 쓴다.
+## 좌표: 배치·화면·물리 모두 같은 월드 좌표 (길은 자유 선분 그래프라 휘게 할 변환이 없다).
 ## 사용: CityScript.new().build(main)  (main.gd 는 그대로)
 ## 키: F 차 타기/내리기, T 빠른 이동(택시·대중교통·기사 차), E 들어가기
 
@@ -26,7 +26,6 @@ const DEFAULT_CITY := "이스탄불"  # 기준 도시 (무직일 때 보여줄 �
 const LOAD_R := 300.0
 const UNLOAD_R := 400.0
 const SHELL_R := 55.0
-const AVENUE_SIDE := CityGen.AVENUE_RH + 1.5  # 큰길 중심 → 인도
 const BRIDGE_Y := 0.05  # 다리 상판 = 물가 길 높이 (차가 턱 없이 올라감)
 const WATER_Y := -0.3
 const INTERIOR_POS := Vector3(6000, 0, 6000)  # 페이드 실내를 짓는 곳 (도시 밖, 월드 좌표)
@@ -70,7 +69,6 @@ var hour := 8.5  # shortcut: career 에 시간이 없어서 고정(--hour=). 시
 var matchday := false
 var chauffeur := false  # 기사 차: 명성·부 조건은 커리어에서 켠다
 var fame := -1.0  # 감독 명성 0~1 (시민이 알아보는 확률). 음수면 고용 여부로 짐작
-var lots: Array[Rect2] = []  # 모든 부지 (설계 좌표, 기존 테스트 호환)
 var walkers: Array = []
 var incidents: Array = []
 var traffic: Traffic
@@ -96,7 +94,7 @@ var _tick := 0.0
 var _speeding := 0.0
 var _last_fine := {}
 var _in_node := -1
-var _spawn := Vector3(-23, 0, 25)  # --spawn= (설계 좌표)
+var _spawn := Vector3(-23, 0, 25)  # --spawn=
 
 
 func build(m: Node3D, city := "") -> Node3D:
@@ -124,9 +122,6 @@ func build(m: Node3D, city := "") -> Node3D:
 	var tg := Time.get_ticks_usec()
 	gen = CityGen.new().generate(def, reserve)
 	stats.gen_ms = (Time.get_ticks_usec() - tg) / 1000.0
-	Batch.gen = gen
-	for l in gen.lots:
-		lots.append(l.r)
 	rng.seed = def.seed
 	unit.size = Vector3.ONE
 	prism.size = Vector3.ONE
@@ -174,52 +169,32 @@ func _club_country() -> String:
 # ---------- 좌표 ----------
 
 
-func to_world(p: Vector3) -> Vector3:
-	## 설계 → 월드 (y 그대로)
-	var w: Vector2 = gen.warp(Vector2(p.x, p.z))
-	return Vector3(w.x, p.y, w.y)
-
-
-func to_plan(q: Vector3) -> Vector3:
-	var p: Vector2 = gen.unwarp(Vector2(q.x, q.z))
-	return Vector3(p.x, q.y, p.y)
-
-
-func world_xf(xf: Transform3D) -> Transform3D:
-	## 설계 변환 → 월드 (노드·충돌용: 기울이지 않고 돌리기만)
-	var o := Vector2(xf.origin.x, xf.origin.z)
-	return Transform3D(Basis(Vector3.UP, gen.warp_yaw(o)) * xf.basis, to_world(xf.origin))
-
-
 func player_pos() -> Vector3:
-	## 월드 좌표
 	if main.get("player") and is_instance_valid(main.player):
 		return main.player.position
-	return to_world(_spawn)
-
-
-func plan_pos() -> Vector3:
-	return to_plan(player_pos())
+	return _spawn
 
 
 func surface_y(p: Vector2) -> float:
-	## 걷고 달리는 면의 높이 (설계 좌표, 물 위 = 다리)
+	## 걷고 달리는 면의 높이 (물 위 = 다리)
 	var h := gen.height(p)
 	return BRIDGE_Y if h <= CityGen.SEABED else h
 
 
 func ground(p: Vector3) -> Vector3:
-	## 같은 x,z 의 땅 위 점 (설계 좌표)
+	## 같은 x,z 의 땅 위 점
 	return Vector3(p.x, surface_y(Vector2(p.x, p.z)), p.z)
 
 
 func pt(r: Dictionary, t: float, o: float, y := 0.0) -> Vector3:
-	## 길 기준 좌표(진행 t, 옆 o) → 설계 좌표
-	return Vector3(r.c + o, y, t) if r.v else Vector3(t, y, r.c + o)
+	## 길 기준 좌표(p0 에서 진행 t, 옆 o: +는 진행 방향 왼쪽) → 월드
+	var p: Vector2 = r.p0 + r.dir * t + Vector2(r.dir.y, -r.dir.x) * o
+	return Vector3(p.x, y, p.y)
 
 
-func sz(r: Dictionary, along: float, across: float, h: float) -> Vector3:
-	return Vector3(across, h, along) if r.v else Vector3(along, h, across)
+func sz(along: float, across: float, h: float) -> Vector3:
+	## 길 방향(yaw = r.yaw)으로 돌린 상자 크기
+	return Vector3(across, h, along)
 
 
 func reserved_at(p: Vector3, margin: float) -> bool:
@@ -235,7 +210,7 @@ func _process(delta: float) -> void:
 		main.cam_pivot.rotation.y = lerp_angle(
 			main.cam_pivot.rotation.y, car.rotation.y, 2.5 * delta
 		)
-	var p := plan_pos()
+	var p := player_pos()
 	_tick += delta
 	if _tick > 0.25:
 		_tick = 0.0
@@ -365,37 +340,11 @@ func sphere(r: float, h: float) -> Mesh:
 
 
 func shape(body: StaticBody3D, center: Vector3, size: Vector3, yaw := 0.0) -> void:
-	## 충돌 상자 (설계 좌표 → 월드). 휜 도시에선 긴 상자를 잘라서 휜 모양을 따라가게
-	var long := maxf(size.x, size.z)
-	if Batch.curved() and long > Batch.MAX_PIECE:
-		var rot := Basis(Vector3.UP, yaw)
-		var along_x := size.x >= size.z
-		var k := ceili(long / Batch.MAX_PIECE)
-		var axis: Vector3 = rot.x if along_x else rot.z
-		var piece := (
-			Vector3(size.x / k + 0.3, size.y, size.z)
-			if along_x
-			else Vector3(size.x, size.y, size.z / k + 0.3)
-		)
-		for i in k:
-			shape(body, center + axis * (long * ((i + 0.5) / k - 0.5)), piece, yaw)
-		return
 	var cs := CollisionShape3D.new()
-	if Batch.curved():  # 휜 자리는 상자가 평행사변형으로 기울어 있어서, 그 모서리 그대로 볼록 충돌
-		var xf := Batch.to_world(Transform3D(Basis(Vector3.UP, yaw), center))
-		var pts := PackedVector3Array()
-		for i in 8:
-			pts.append(
-				xf * ((Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1) - Vector3.ONE * 0.5) * size)
-			)
-		var cv := ConvexPolygonShape3D.new()
-		cv.points = pts
-		cs.shape = cv
-	else:
-		var sh := BoxShape3D.new()
-		sh.size = size
-		cs.shape = sh
-		cs.transform = Transform3D(Basis(Vector3.UP, yaw), center)
+	var sh := BoxShape3D.new()
+	sh.size = size
+	cs.shape = sh
+	cs.transform = Transform3D(Basis(Vector3.UP, yaw), center)
 	body.add_child(cs)
 
 
@@ -415,7 +364,7 @@ func label(
 	l.pixel_size = px
 	l.modulate = color
 	l.outline_size = 12 if billboard else 0
-	l.transform = world_xf(xf)
+	l.transform = xf
 	l.visibility_range_end = vis_end
 	if billboard:
 		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -444,15 +393,10 @@ func tree(
 
 
 func face(l: Dictionary) -> Transform3D:
-	## 건물 앞면 가운데 기준 (설계 좌표. x: 앞면 가로, y: 위(1층 바닥=0), z: 길 쪽 바깥)
-	var r: Rect2 = l.r
+	## 건물 앞면 가운데 기준 (x: 앞면 가로, y: 위(1층 바닥=0), z: 길 쪽 바깥)
 	var f: Vector2 = l.front
-	var ctr := r.get_center()
-	var depth := r.size.y if absf(f.y) > 0.5 else r.size.x
-	return Transform3D(
-		Basis(Vector3.UP, atan2(f.x, f.y)),
-		Vector3(ctr.x, l.top, ctr.y) + Vector3(f.x, 0, f.y) * depth / 2
-	)
+	var c: Vector2 = l.c + f * l.d / 2
+	return Transform3D(Basis(Vector3.UP, l.yaw), Vector3(c.x, l.top, c.y))
 
 
 func shop_name(l: Dictionary) -> String:
@@ -461,24 +405,15 @@ func shop_name(l: Dictionary) -> String:
 	return shops[l.seed % shops.size()]
 
 
-func lot_width(l: Dictionary) -> float:
-	return l.r.size.x if absf(l.front.y) > 0.5 else l.r.size.y
-
-
-func _door_plan(l: Dictionary) -> Vector3:
-	return ground(face(l) * Vector3(0, 0, 1.0))
-
-
 func door_pos(l: Dictionary) -> Vector3:
-	## 문 앞 (월드 좌표)
-	return to_world(_door_plan(l))
+	## 문 앞
+	return ground(face(l) * Vector3(0, 0, 1.0))
 
 
 # ---------- 청크 스트리밍 ----------
 
 
 func _stream(p: Vector3, now: bool) -> void:
-	## p: 설계 좌표
 	var c := gen.chunk_of(Vector2(p.x, p.z))
 	var n := ceili(LOAD_R / CityGen.CHUNK)
 	var want := []
@@ -510,18 +445,14 @@ func _build_chunk(key: Vector2i) -> void:
 # ---------- 실내: 가게 심리스 / 나머지 페이드 ----------
 
 
-func _update_shells(world_p: Vector3) -> void:
-	var p := to_plan(world_p)
+func _update_shells(p: Vector3) -> void:
 	var near := {}
 	var c := gen.chunk_of(Vector2(p.x, p.z))
 	for x in range(c.x - 1, c.x + 2):
 		for z in range(c.y - 1, c.y + 2):
 			for k in gen.chunk_lots.get(Vector2i(x, z), []):
 				var l: Dictionary = gen.lots[k]
-				if (
-					l.enter == "seamless"
-					and l.r.get_center().distance_to(Vector2(p.x, p.z)) < SHELL_R
-				):
+				if l.enter == "seamless" and l.c.distance_to(Vector2(p.x, p.z)) < SHELL_R:
 					near[k] = true
 	for k in shells.keys():
 		if not near.has(k):
@@ -532,7 +463,7 @@ func _update_shells(world_p: Vector3) -> void:
 	for k in near:
 		if not shells.has(k):
 			var l: Dictionary = gen.lots[k]
-			shells[k] = Interiors.shop_shell(self, l, world_xf(face(l)), lot_width(l))
+			shells[k] = Interiors.shop_shell(self, l, face(l), l.w)
 			var fg: Array = far_ground[k]
 			fg[0].set_instance_transform(
 				fg[1], Transform3D(Basis.from_scale(Vector3.ZERO), fg[2].origin)
@@ -540,7 +471,7 @@ func _update_shells(world_p: Vector3) -> void:
 
 
 func _update_target(world_p: Vector3) -> void:
-	var p := to_plan(world_p)
+	var p := world_p
 	var best := {}
 	var bd := 1.8
 	if interior != null:
@@ -554,12 +485,12 @@ func _update_target(world_p: Vector3) -> void:
 				for k in gen.chunk_lots.get(Vector2i(x, z), []):
 					var l: Dictionary = gen.lots[k]
 					if l.enter == "fade":
-						var dp := _door_plan(l)
+						var dp := door_pos(l)
 						var d := Vector2(dp.x, dp.z).distance_to(Vector2(p.x, p.z))
 						if d < bd:
 							bd = d
 							best = {"kind": "door", "lot": k, "text": "[E]  들어가기"}
-					elif l.enter == "seamless" and l.r.grow(-0.6).has_point(Vector2(p.x, p.z)):
+					elif l.enter == "seamless" and gen.lot_has(l, Vector2(p.x, p.z), -0.6):
 						best = {"kind": "shop", "lot": k, "text": "[E]  %s 둘러보기" % shop_name(l)}
 		if world_p.distance_to(car.position) < 4.0:
 			best = {"kind": "car", "text": "[F]  운전하기   ·   [T] 빠른 이동"}
@@ -589,9 +520,7 @@ func _use_target() -> void:
 
 
 func _enter_interior(l: Dictionary) -> void:
-	interior_back = (
-		to_world(_door_plan(l) + Vector3(l.front.x, 0, l.front.y) * 1.5) + Vector3(0, 1, 0)
-	)
+	interior_back = door_pos(l) + Vector3(l.front.x, 0, l.front.y) * 1.5 + Vector3(0, 1, 0)
 	interior = Interiors.pocket(self, l, INTERIOR_POS)
 	main.player.position = interior.get_meta("spawn")
 	entered.emit("building", {"zone": l.zone})
@@ -631,9 +560,8 @@ func _spawn_car() -> void:
 	add_child(car)
 	# 집 앞 큰길(x=0) 가장자리에 세워 둔다
 	var side := -1.0 if def.get("drive_left", CityDefs.country_of(def).drive_left) else 1.0
-	var p := ground(Vector3(side * (CityGen.AVENUE_RH - 1.3), 0, 18))
-	car.position = to_world(p) + Vector3(0, 0.6, 0)
-	car.rotation.y = (0.0 if side > 0 else PI) + gen.warp_yaw(Vector2(p.x, p.z))
+	car.position = ground(Vector3(side * (CityGen.AVENUE_RH - 1.3), 0, 18)) + Vector3(0, 0.6, 0)
+	car.rotation.y = 0.0 if side > 0 else PI
 
 
 func _enter_car() -> void:
@@ -662,17 +590,18 @@ func _exit_car() -> void:
 
 
 func road_at(p: Vector3) -> Dictionary:
-	## p: 설계 좌표
-	for k in gen.chunk_roads.get(gen.chunk_of(Vector2(p.x, p.z)), []):
+	## p 가 차도 위에 있는 길 (없으면 {})
+	var q := Vector2(p.x, p.z)
+	for k in gen.chunk_roads.get(gen.chunk_of(q), []):
 		var r: Dictionary = gen.roads[k]
-		var rr: Rect2 = gen.road_rect(r)
-		if rr.grow(-minf(r.sw, minf(rr.size.x, rr.size.y) / 2 - 0.1)).has_point(Vector2(p.x, p.z)):
+		var t: float = (q - r.p0).dot(r.dir)
+		if t >= 0 and t <= r.len and absf((q - r.p0).dot(Vector2(r.dir.y, -r.dir.x))) <= r.rh:
 			return r
 	return {}
 
 
 func _limit_here() -> int:
-	var r := road_at(to_plan(car.position))
+	var r := road_at(car.position)
 	return int(gen.speed_limit(r)) if not r.is_empty() else int(def.speed.street)
 
 
@@ -685,17 +614,13 @@ func _rules(delta: float) -> void:
 		_speeding = -20.0  # 한 번 걸리면 20초 쉼
 		_violation("speeding", {"kmh": int(kmh), "limit": limit})
 	var node := -1
-	var cp := to_plan(car.position)
-	var p := Vector2(cp.x, cp.z)
+	var p := Vector2(car.position.x, car.position.z)
 	var ni := gen.nearest_node(p)
-	var rh: Vector2 = gen.node_rh[ni]
-	var np: Vector2 = gen.nodes[ni]
-	if absf(p.x - np.x) < rh.y and absf(p.y - np.y) < rh.x:
+	if p.distance_to(gen.nodes[ni]) < gen.node_r[ni]:
 		node = ni
 	if node != _in_node and node >= 0 and traffic.has_light(node):
-		var v := car.linear_velocity.rotated(Vector3.UP, -gen.warp_yaw(p))  # 설계 좌표 기준 방향
-		var vertical := absf(v.z) > absf(v.x)
-		if v.length() > 2.0 and traffic.light(node, vertical) == 2:
+		var v := Vector2(car.linear_velocity.x, car.linear_velocity.z)
+		if v.length() > 2.0 and traffic.light(node, traffic.phase_of(node, v)) == 2:
 			_violation("red_light", {"node": node})
 	_in_node = node
 	for w in walkers:
@@ -737,26 +662,27 @@ func _violation(kind: String, info: Dictionary) -> void:
 
 
 func destinations() -> Array:
-	## 갈 곳 (pos: 설계 좌표)
+	## 갈 곳
 	var out := []
 	for p in main.PLACES:
 		var s: Vector3 = p.size
 		var side := -signf(p.pos.x)
 		out.append({"name": p.name, "pos": p.pos + Vector3(side * (s.x / 2 + 2.5), 1, 0)})
 	for m in gen.landmarks:
-		var n := gen.nodes[gen.nearest_node(m.r.get_center())]
-		out.append(
-			{
-				"name": m.name,
-				"pos": ground(Vector3(n.x + AVENUE_SIDE, 0, n.y + AVENUE_SIDE)) + Vector3(0, 1, 0)
-			}
-		)
+		out.append({"name": m.name, "pos": sidewalk_near(gen.nearest_node(m.r.get_center())) + Vector3(0, 1, 0)})
 	return out
 
 
+func sidewalk_near(n: int) -> Vector3:
+	## 교차로 n 옆 인도 위 한 점
+	var e: Dictionary = gen.roads[gen.node_edges[n][0]]
+	var t: float = minf(gen.node_r[n] + 3.0, e.len / 2)
+	return ground(pt(e, t if e.n0 == n else e.len - t, e.rh + maxf(e.sw, 1.0) * 0.5))
+
+
 func trip(dest: Vector3, mode: String) -> Dictionary:
-	## 빠른 이동 시간(분)·요금(원). dest: 설계 좌표. 교통량이 많으면 차가 느려지고, 대중교통은 페리를 탈 수 있다
-	var p := plan_pos()
+	## 빠른 이동 시간(분)·요금(원). 교통량이 많으면 차가 느려지고, 대중교통은 페리를 탈 수 있다
+	var p := player_pos()
 	var by_transit := mode == "transit"
 	var km := gen.path_length(Vector2(p.x, p.z), Vector2(dest.x, dest.z), by_transit) / 1000.0
 	var jam: float = TRAFFIC_CURVE[int(hour) % 24]
@@ -802,7 +728,7 @@ func _travel(d: Dictionary, mode: String) -> void:
 		car.linear_velocity = Vector3.ZERO
 		_exit_car()
 	var t := trip(d.pos, mode)
-	_fade_do(func(): main.player.position = to_world(d.pos))
+	_fade_do(func(): main.player.position = d.pos)
 	traveled.emit(mode, t.minutes, t.cost)
 	# shortcut: 시간·요금은 신호만(career 에 시각·지출 API 생기면 연결)
 	main._toast("%s 도착 · %d분" % [d.name, t.minutes])
@@ -834,14 +760,22 @@ func _start_modes() -> void:
 	if "--capture" in args or "--perf" in args:
 		main._close_dialog()  # 캡처·측정 때는 시작 구단 고르기 창을 닫는다
 	for a in args:
-		if a.begins_with("--spawn="):  # 캡처용: 가장 가까운 교차로에 선다 (건물 안에 서지 않게, 휜 자리·언덕 높이)
+		if a.begins_with("--spawn="):  # 캡처용: 가장 가까운 교차로에 선다 (건물 안에 서지 않게, 언덕 높이)
 			var nd: Vector2 = gen.nodes[gen.nearest_node(Vector2(_spawn.x, _spawn.z))]
-			main.player.position = to_world(ground(Vector3(nd.x, 0, nd.y))) + Vector3(0, 1, 0)
+			main.player.position = ground(Vector3(nd.x, 0, nd.y)) + Vector3(0, 1, 0)
 		elif a.begins_with("--look="):
 			var xz := a.substr(7).split(",")
-			var d: Vector3 = to_world(Vector3(float(xz[0]), 0, float(xz[1]))) - main.player.position
+			var d: Vector3 = Vector3(float(xz[0]), 0, float(xz[1])) - main.player.position
 			main.cam_pivot.rotation.y = atan2(-d.x, -d.z)
 			main.player.rotation.y = main.cam_pivot.rotation.y
+		elif a == "--at-ferry" and not gen.ferries.is_empty():  # 캡처용: 첫 선착장에서 배가 막 떠나는 장면
+			for mv in movers:
+				if mv.boat:
+					mv.t = 0.12
+			var boat: Dictionary = movers.filter(func(m): return m.boat)[0]
+			var dd: Vector3 = (boat.b - boat.a).normalized()
+			main.player.position = ground(boat.a - dd * 22.0) + Vector3(0, 1, 0)  # 선착장 뒤 물가
+			main.cam_pivot.rotation.y = atan2(-dd.x, -dd.z)
 		elif a.begins_with("--cam="):  # 캡처용 카메라: 거리,내려다보는 각도(도)
 			var dp := a.substr(6).split(",")
 			main.cam_arm.spring_length = float(dp[0])
@@ -857,20 +791,11 @@ func _start_modes() -> void:
 				"shop":
 					for k in gen.lots.size():
 						var l: Dictionary = gen.lots[k]
-						if (
-							l.enter == "seamless"
-							and l.r.get_center().distance_to(Vector2(_spawn.x, _spawn.z)) < 200
-						):
+						if l.enter == "seamless" and l.c.distance_to(Vector2(_spawn.x, _spawn.z)) < 200:
 							var fr := Vector3(l.front.x, 0, l.front.y)
-							var depth: float = l.r.size.y if absf(fr.z) > 0.5 else l.r.size.x
-							main.player.position = (
-								to_world(_door_plan(l) - fr * (1.0 + depth * 0.25))
-								+ Vector3(0, 1, 0)
-							)
+							main.player.position = door_pos(l) - fr * (1.0 + l.d * 0.25) + Vector3(0, 1, 0)
 							_update_shells(main.player.position)
-							main.cam_pivot.rotation.y = (
-								atan2(fr.x, fr.z) + gen.warp_yaw(l.r.get_center())
-							)  # 문 쪽에서 안을 본다
+							main.cam_pivot.rotation.y = atan2(fr.x, fr.z)  # 문 쪽에서 안을 본다
 							break
 				"house":
 					for l in gen.lots:
@@ -898,12 +823,12 @@ func _perf() -> void:
 	var fps := []
 	var draws := 0
 	var t := 0.0
-	var start := plan_pos()
+	var start := player_pos()
 	while t < 30.0:
 		await get_tree().process_frame
 		var dt := get_process_delta_time()
 		t += dt
-		main.player.position = to_world(ground(start + Vector3(0, 0, -15.0 * t))) + Vector3(0, 1, 0)
+		main.player.position = ground(start + Vector3(0, 0, -15.0 * t)) + Vector3(0, 1, 0)
 		main.cam_pivot.rotation.y = 0
 		fps.append(1.0 / maxf(dt, 0.0001))
 		draws = maxi(

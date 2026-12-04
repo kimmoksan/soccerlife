@@ -159,73 +159,73 @@ static func prop(
 
 
 static func bridge(c: Node3D, r: Dictionary, deck_y: float, bld, body: StaticBody3D) -> void:
-	## 물 위 다리: 상판 + 난간 + 교각, 길면 주탑과 케이블 (실루엣)
-	var length: float = r.b - r.a
-	var mid: float = (r.a + r.b) / 2.0
+	## 물 위 다리 한 칸(간선): 상판 + 난간 + 교각
 	var w: float = r.rh + r.sw
 	var grey: Color = c._c(Color("c8c4bc"))
-	bld.box(c.pt(r, mid, 0, deck_y - 0.6), c.sz(r, length, w * 2, 1.2), grey.darkened(0.2))
+	var size: Vector3 = c.sz(r.len + 0.4, w * 2, 1.2)
+	bld.box(c.pt(r, r.len / 2, 0, deck_y - 0.6), size, grey.darkened(0.2), r.yaw)
+	c.shape(body, c.pt(r, r.len / 2, 0, deck_y - 0.6), size, r.yaw)
 	for k in [-1.0, 1.0]:
-		bld.box(c.pt(r, mid, k * (w - 0.2), deck_y + 0.55), c.sz(r, length, 0.3, 1.1), grey)
-	c.shape(body, c.pt(r, mid, 0, deck_y - 0.6), c.sz(r, length, w * 2, 1.2))
-	for k in [-1.0, 1.0]:
-		c.shape(body, c.pt(r, mid, k * (w - 0.2), deck_y + 0.8), c.sz(r, length, 0.3, 1.6))
-	var t: float = r.a + 30.0
-	while t < r.b - 20:
-		bld.box(c.pt(r, t, 0, -3.0), c.sz(r, 4, w * 1.4, 6.0), grey.darkened(0.3))
+		bld.box(c.pt(r, r.len / 2, k * (w - 0.2), deck_y + 0.55), c.sz(r.len + 0.4, 0.3, 1.1), grey, r.yaw)
+		c.shape(body, c.pt(r, r.len / 2, k * (w - 0.2), deck_y + 0.8), c.sz(r.len + 0.4, 0.3, 1.6), r.yaw)
+	var t := 30.0
+	while t < r.len - 20:
+		bld.box(c.pt(r, t, 0, -3.0), c.sz(4, w * 1.4, 6.0), grey.darkened(0.3), r.yaw)
 		t += 60.0
-	if length > 250:
-		var red: Color = c._c(Color("c0392b"))
-		for tt in [r.a + length * 0.25, r.a + length * 0.75]:
-			for k in [-1.0, 1.0]:
-				bld.box(c.pt(r, tt, k * (w + 0.6), deck_y + 30), c.sz(r, 2.5, 1.6, 60), red)
-			bld.box(c.pt(r, tt, 0, deck_y + 58), c.sz(r, 2.5, w * 2 + 3, 2.5), red)
 
 
-static func walls(c: Node3D, area: Rect2, cuts: Array, y: float, bld, body: StaticBody3D) -> void:
-	## 물가 난간: 사각형 네 변 중 바깥이 땅인 변을 따라, 길(cuts)이 지나는 곳은 비움
+static func pylons(c: Node3D, br: Dictionary, bld) -> void:
+	## 긴 다리(이어진 다리 간선 전체)에 주탑과 가로보 (실루엣)
+	var a: Vector2 = br.a
+	var b: Vector2 = br.b
+	var length := a.distance_to(b)
+	if length < 250:
+		return
+	var red: Color = c._c(Color("c0392b"))
+	var dir := (b - a) / length
+	var nrm := Vector2(dir.y, -dir.x)
+	var yaw := atan2(dir.x, dir.y)
+	var w: float = br.rh + br.sw
+	for f in [0.25, 0.75]:
+		var p: Vector2 = a + dir * length * f
+		for k in [-1.0, 1.0]:
+			var q: Vector2 = p + nrm * k * (w + 0.6)
+			bld.box(Vector3(q.x, c.BRIDGE_Y + 30, q.y), Vector3(1.6, 60, 2.5), red, yaw)
+		bld.box(Vector3(p.x, c.BRIDGE_Y + 58, p.y), Vector3(w * 2 + 3, 2.5, 2.5), red, yaw)
+
+
+static func walls(c: Node3D, poly: PackedVector2Array, y: float, bld: Dictionary, body: StaticBody3D) -> void:
+	## 물가 난간: 물 다각형 변을 따라 12m 조각마다, 한쪽은 물·한쪽은 땅인 곳만. 길·다리가 지나는 곳은 비움
+	var gen = c.gen
 	var col: Color = c._c(Color("bdb6a8"))
-	for side in 4:
-		var horiz := side < 2
-		var fixed := (
-			area.position.y
-			if side == 0
-			else (area.end.y if side == 1 else (area.position.x if side == 2 else area.end.x))
-		)
-		var a := area.position.x if horiz else area.position.y
-		var bnd := area.end.x if horiz else area.end.y
-		var probe_out := (
-			Vector2((a + bnd) / 2, fixed + (-2.0 if side == 0 else 2.0))
-			if horiz
-			else Vector2(fixed + (-2.0 if side == 2 else 2.0), (a + bnd) / 2)
-		)
-		if c.gen.height(probe_out) <= c.gen.SEABED:
-			continue  # 바깥도 물
-		var gaps := []
-		for cut in cuts:
-			var cr: Rect2 = cut
-			var hit := (
-				Rect2(a, fixed - 0.5, bnd - a, 1.0)
-				if horiz
-				else Rect2(fixed - 0.5, a, 1.0, bnd - a)
-			)
-			if cr.intersects(hit):
-				gaps.append(
-					[cr.position.x if horiz else cr.position.y, cr.end.x if horiz else cr.end.y]
-				)
-		gaps.sort_custom(func(g1, g2): return g1[0] < g2[0])
-		var t := a
-		for g in gaps + [[bnd, bnd]]:
-			if g[0] - t > 0.5:
-				var mid: float = (t + g[0]) / 2.0
-				var pos := (
-					Vector3(mid, y + WALL_H / 2, fixed)
-					if horiz
-					else Vector3(fixed, y + WALL_H / 2, mid)
-				)
-				var size := (
-					Vector3(g[0] - t, WALL_H, 0.4) if horiz else Vector3(0.4, WALL_H, g[0] - t)
-				)
-				bld.box(pos, size, col)
-				c.shape(body, pos + Vector3(0, 0.4, 0), size + Vector3(0, 0.8, 0))
-			t = maxf(t, g[1])
+	for i in poly.size():
+		var a: Vector2 = poly[i]
+		var b: Vector2 = poly[(i + 1) % poly.size()]
+		var n := maxi(1, ceili(a.distance_to(b) / 12.0))
+		for k in n:
+			var p0 := a.lerp(b, float(k) / n)
+			var p1 := a.lerp(b, float(k + 1) / n)
+			var mid := (p0 + p1) / 2
+			if absf(mid.x) > gen.half or absf(mid.y) > gen.half:
+				continue
+			var d := (p1 - p0).normalized()
+			var side := Vector2(d.y, -d.x) * 3.0
+			if gen.is_water(mid + side) == gen.is_water(mid - side):
+				continue  # 양쪽 다 물(다른 물과 겹침)이거나 다 땅
+			var crossed := false
+			for e in gen.road_near(mid, 12.0):
+				var r: Dictionary = gen.roads[e]
+				var q: Vector2 = Geometry2D.get_closest_point_to_segment(mid, r.p0, r.p1)
+				if q.distance_to(mid) < r.rh + r.sw + 1.0:
+					crossed = true
+					break
+			if crossed:
+				continue
+			var pos := Vector3(mid.x, y + WALL_H / 2, mid.y)
+			var size := Vector3(0.4, WALL_H, p0.distance_to(p1) + 0.3)
+			var yaw := atan2(d.x, d.y)
+			var key := Vector2i(floori(mid.x / 256.0), floori(mid.y / 256.0))
+			if not bld.has(key):
+				bld[key] = load("res://scripts/city_batch.gd").new()
+			bld[key].box(pos, size, col, yaw)
+			c.shape(body, pos + Vector3(0, 0.4, 0), size + Vector3(0, 0.8, 0), yaw)
