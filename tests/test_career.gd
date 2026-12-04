@@ -30,8 +30,15 @@ func run_season(c, tactic := "balance") -> void:
 
 
 func _init() -> void:
+	var saved: String = CareerScript.currency
+	CareerScript.currency = "KRW"
 	check(CareerScript.won(1200000) == "₩1,200,000", "won format")
 	check(CareerScript.won(0) == "₩0", "won zero")
+	CareerScript.currency = "EUR"
+	check(CareerScript.won(1450000000) == "€1,000,000", "eur format")
+	CareerScript.currency = "GBP"
+	check(CareerScript.won(-1700000) == "-£1,000", "gbp negative")
+	CareerScript.currency = saved
 
 	# 라운드로빈: 12팀 더블 = 22라운드, 맞대결 정확히 2번, 홈/원정 한 번씩
 	var rr: Array = Comp.round_robin(range(12), true)

@@ -504,10 +504,35 @@ func _by_strength(country: int, div: int) -> Array:
 	return ids
 
 
+# 화폐 표시 (SPEC 0: 내부 값은 원 하나, 표시만 € / 원 / £)
+# shortcut: 고정 환율, 실시간·연도별 환율이 필요해지면 교체
+const CURRENCIES := {"KRW": ["₩", 1], "EUR": ["€", 1450], "GBP": ["£", 1700]}
+const SETTINGS_PATH := "user://settings.cfg"
+static var currency := ""
+
+
+static func set_currency(code: String) -> void:
+	if not CURRENCIES.has(code):
+		return
+	currency = code
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("display", "currency", code)
+	cfg.save(SETTINGS_PATH)
+
+
 static func won(v: int) -> String:
-	var s := str(absi(v))
+	if currency == "":
+		var cfg := ConfigFile.new()
+		currency = "KRW"
+		if cfg.load(SETTINGS_PATH) == OK:
+			currency = str(cfg.get_value("display", "currency", "KRW"))
+		if not CURRENCIES.has(currency):
+			currency = "KRW"
+	var sym: String = CURRENCIES[currency][0]
+	var s := str(absi(v) / int(CURRENCIES[currency][1]))
 	var out := ""
 	while s.length() > 3:
 		out = "," + s.right(3) + out
 		s = s.left(s.length() - 3)
-	return ("-₩" if v < 0 else "₩") + s + out
+	return ("-" if v < 0 else "") + sym + s + out
