@@ -106,6 +106,7 @@ var search_off := PackedVector2Array()
 var energy := PackedFloat32Array()  # 체력 0~1 (뛰는 만큼 줄고 걸을 때 조금 회복)
 var drain_k := PackedFloat32Array()
 var hi_load := PackedFloat32Array()  # 누적 고강도 부하 Σ(속도-3)²·dt (체력 보정·지표용)
+var otl_live := false  # 날아가는 공이 라인 뒤 넘기기인가
 var run_until := PackedInt32Array()  # 주고 달리기 끝나는 틱
 var run_tgt := PackedVector2Array()
 
@@ -318,6 +319,8 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		"ppda_pass",
 		"def_actions",
 		"ctrl_fail",
+		"otl_att",
+		"otl_ok",
 		"press_starts",
 		"press_wins5",
 		"cp_losses",
@@ -1052,6 +1055,7 @@ func _on_ball(i: int) -> void:
 	var best_tgt := p
 	var best_rcv := -1
 	var best_loft := false
+	var best_otl := false  # 라인 뒤 넘기기 후보였나 (계측)
 	var v_here := _value(t, p)
 	var is_gk := i % 11 == 0
 	if debug:
@@ -1063,6 +1067,7 @@ func _on_ball(i: int) -> void:
 		if us > best_u:
 			best_u = us
 			best_kind = 3
+			best_otl = false
 	# 드리블
 	if not is_gk:
 		var dir := (g - p).normalized().lerp(fwd, 0.5).normalized()
@@ -1082,6 +1087,7 @@ func _on_ball(i: int) -> void:
 			if ud > best_u:
 				best_u = ud
 				best_kind = 1
+				best_otl = false
 				best_tgt = f
 	# 보유 (6m 안에 상대가 없을 때만, 점유 철학일수록 잠깐 더 기다림)
 	var press6 := _pressure(1 - t, p, 6.0)
@@ -1090,6 +1096,7 @@ func _on_ball(i: int) -> void:
 		if uh > best_u:
 			best_u = uh
 			best_kind = 0
+			best_otl = false
 	# 패스
 	var vrange := 25.0 + 35.0 * a_vision[i] + (25.0 if is_gk else 0.0)
 	for k in range(t * 11, t * 11 + 11):
@@ -1129,6 +1136,7 @@ func _on_ball(i: int) -> void:
 			if up > best_u:
 				best_u = up
 				best_kind = 2
+				best_otl = false
 				best_tgt = aim
 				best_rcv = k
 				best_loft = loft
@@ -1136,19 +1144,26 @@ func _on_ball(i: int) -> void:
 	var line_u := offside_u[t]
 	if 105.0 - line_u > 18.0:
 		var skl := a_long[i]
+		var depth := clampf((105.0 - line_u) * 0.35, 8.0, 18.0)  # 뒷공간이 넓을수록 깊게
 		for k in range(t * 11 + 1, t * 11 + 11):
 			var uk := to_u(t, pos[k])
 			if k == i or uk > line_u or uk < line_u - 12.0:
 				continue
-			var aim := to_world(t, minf(line_u + 9.0, 99.0), clampf(to_v(t, pos[k]), -25.0, 25.0))
+			var aim := to_world(t, minf(line_u + depth, 99.0), clampf(to_v(t, pos[k]), -25.0, 25.0))
 			var da := p.distance_to(aim)
 			if da < 20.0 or da > vrange + 15.0:
 				continue
 			var lag := 0.3 * (1.0 - clampf(vel[k].x * dirs[t] / 5.0, 0.0, 1.0))  # 이미 뛰고 있으면 출발 지연 없음
 			var t_r := maxf(pos[k].distance_to(aim) / spd_max[k] + lag, da / 18.0)
 			var t_d := 99.0
+			var back := Vector2(-dirs[1 - t], 0)  # 상대가 자기 골 쪽으로 뛰는 방향
 			for o in range((1 - t) * 11, (1 - t) * 11 + 11):
-				t_d = minf(t_d, pos[o].distance_to(aim) / spd_max[o])
+				var to_o := pos[o].distance_to(aim) / spd_max[o]
+				if o % 11 != 0 and vel[o].dot(back) < 2.0:
+					to_o += 0.45  # 앞을 보고 있던 수비: 반응 + 몸 돌리기
+				elif o % 11 == 0 and absf(to_v(t, aim)) > BOX_HW:
+					to_o += 0.3  # GK가 박스 밖 측면까지 나오기
+				t_d = minf(t_d, to_o)
 			var pc := clampf(0.5 + 0.35 * (t_d - t_r), 0.05, 0.9) * (0.75 + 0.2 * skl)
 			pc *= 1.0 - da * 0.006 * (1.0 - skl)
 			var prog := (to_u(t, aim) - cu) / 105.0
@@ -1159,9 +1174,11 @@ func _on_ball(i: int) -> void:
 			if up > best_u:
 				best_u = up
 				best_kind = 2
+				best_otl = false
 				best_tgt = aim
 				best_rcv = k
 				best_loft = true
+				best_otl = true
 	var hold := lerpf(0.45, 0.9, poss_ax) * (1.0 - 0.6 * press_now)
 	decide_at[i] = tick + int(hold * HZ)
 	match best_kind:
@@ -1173,6 +1190,9 @@ func _on_ball(i: int) -> void:
 			urg[i] = 0.85
 		2:
 			_kick_pass(i, best_rcv, best_tgt, best_loft, press_now)
+			otl_live = best_otl
+			if best_otl:
+				st.otl_att[t] += 1
 			_give_and_go(i, best_tgt, best_loft, press_now)
 		3:
 			_shoot(i, xg, press_now, false)
@@ -1749,6 +1769,9 @@ func _gain(i: int) -> void:
 		st.interceptions[t] += 1
 		if to_u(1 - t, pos[i]) < 63.0:
 			st.def_actions[t] += 1
+	if otl_live and kicker >= 0 and owner < 0:
+		st.otl_ok[t] += 1 if team[kicker] == t else 0
+	otl_live = false
 	if kicker >= 0 and team[kicker] == t and owner < 0:
 		var o := 1 - t
 		if to_u(o, pos[i]) < line_u[o] - 1.0 and phase[o] != Phase.SET:

@@ -3,9 +3,14 @@ extends SceneTree
 
 
 func _initialize() -> void:
+	var ua := OS.get_cmdline_user_args()  # ++ 홈 원정 시드
 	var sq := MatchSquad.make(20261204, 65.0, 8.0)
 	var s := MatchSim.new(
-		MatchTactics.build("counter_442"), MatchTactics.build("press_433"), sq, sq, 3
+		MatchTactics.build(ua[0] if ua.size() > 1 else "counter_442"),
+		MatchTactics.build(ua[1] if ua.size() > 1 else "press_433"),
+		sq,
+		sq,
+		int(ua[2]) if ua.size() > 2 else 3
 	)
 	s.prof_on = true
 	var t0 := Time.get_ticks_usec()
