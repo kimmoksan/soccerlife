@@ -34,7 +34,7 @@ const BOX_D := 16.5
 const BOX_HW := 20.16
 ## 밸런스 노브 (§4.4 xG 보정) — 배치 러너로 맞춘다
 const XG_SCALE := 1.0
-const SHOT_MIN_XG := 0.06
+const SHOT_MIN_XG := 0.03  # xG 모델 보정(약 절반)에 맞춰 같은 거리 기준 유지
 const SHOOT_W := 0.7  # 슈팅 효용 배수 (낮을수록 더 좋은 기회를 기다림)
 
 const DIRS8: Array[Vector2] = [
@@ -594,7 +594,8 @@ static func _xg_plus(p: Vector2) -> float:
 	var a1 := (Vector2(HL, GOAL_HW) - p).angle()
 	var a2 := (Vector2(HL, -GOAL_HW) - p).angle()
 	var ang := absf(wrapf(a1 - a2, -PI, PI))
-	return 1.0 / (1.0 + exp(-(-1.6 + 2.2 * ang - 0.07 * dist)))
+	# 현실 기준점에 맞춘 계수 (정면 6m 0.41 / 11m 0.17 / 16m 0.08 / 20m 0.05 / 25m 0.03, 오픈 플레이 발 슈팅)
+	return 1.0 / (1.0 + exp(-(-1.408 + 1.523 * ang - 0.107 * dist)))
 
 
 ## 칸 단위 xG (판단용 근사). 실제 슈팅 판정은 xg_at
