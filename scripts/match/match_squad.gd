@@ -61,13 +61,17 @@ const ATTR_IDS: Array[String] = [
 ]
 const GK_FIRST := 45  # 45~53 = 골키퍼 능력치
 
-static var _idx := {}
+static var _idx := _make_idx()  # 스크립트 로드 때 한 번 (스레드 경합 없음)
+
+
+static func _make_idx() -> Dictionary:
+	var d := {}
+	for k in ATTR_IDS.size():
+		d[ATTR_IDS[k]] = k
+	return d
 
 
 static func idx(id: String) -> int:
-	if _idx.is_empty():
-		for k in ATTR_IDS.size():
-			_idx[ATTR_IDS[k]] = k
 	var i: int = _idx.get(id, -1)
 	assert(i >= 0, "모르는 능력치 id: " + id)
 	return i

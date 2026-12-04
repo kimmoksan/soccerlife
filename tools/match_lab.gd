@@ -134,6 +134,7 @@ func _aggregate(wall: float, same: bool) -> Dictionary:
 		row.gf += p.goals[0] * p.n
 		row.ga += p.goals[1] * p.n
 	return {
+		"metrics94": _metrics94(),
 		"situation": situation,
 		"matches": results.size(),
 		"wall_sec": snappedf(wall, 0.01),
@@ -145,6 +146,44 @@ func _aggregate(wall: float, same: bool) -> Dictionary:
 		"per_preset": table,
 		"pairs": pairs.values(),
 	}
+
+
+## §9.4 지표: 팀-경기 단위 평균·최소·최대 (전체 + 전술별 평균)
+func _metrics94() -> Dictionary:
+	var all := {}
+	var per := {}
+	for r in results:
+		for side in 2:
+			var md: Dictionary = r.metrics["home" if side == 0 else "away"]
+			var flat := md.duplicate()
+			flat.erase("nonsense")
+			for k in md.nonsense:
+				flat[k.trim_prefix("nonsense_")] = md.nonsense[k]
+			var pre: String = r.job[side]
+			if not per.has(pre):
+				per[pre] = {}
+			for k in flat:
+				var v := float(flat[k])
+				if not all.has(k):
+					all[k] = [0.0, 1e18, -1e18, 0]
+				var a: Array = all[k]
+				a[0] += v
+				a[1] = minf(a[1], v)
+				a[2] = maxf(a[2], v)
+				a[3] += 1
+				per[pre][k] = per[pre].get(k, 0.0) + v
+				per[pre]["_n_" + k] = per[pre].get("_n_" + k, 0) + 1
+	var out := {"all": {}, "per_preset": {}}
+	for k in all:
+		var a: Array = all[k]
+		out.all[k] = [snappedf(a[0] / a[3], 0.001), snappedf(a[1], 0.001), snappedf(a[2], 0.001)]
+	for pre in per:
+		var row := {}
+		for k in per[pre]:
+			if not k.begins_with("_n_"):
+				row[k] = snappedf(per[pre][k] / per[pre]["_n_" + k], 0.001)
+		out.per_preset[pre] = row
+	return out
 
 
 func _write(base: String, rep: Dictionary) -> void:
@@ -182,5 +221,8 @@ func _table(rep: Dictionary) -> String:
 		s += (
 			"%s | %d | %.2f | %.2f | %.2f\n" % [k, r.n, r.pts / float(r.n), r.gf / r.n, r.ga / r.n]
 		)
+	s += "§9.4 지표 (평균 / 최소 / 최대, 팀-경기 단위)\n"
+	for k in rep.metrics94.all:
+		s += "  %-24s %s\n" % [k, rep.metrics94.all[k]]
 	s += "경기당 득점 %.2f, 분포 %s\n이상 움직임 %s" % [rep.goals_per_match, rep.goal_hist, rep.anomalies]
 	return s

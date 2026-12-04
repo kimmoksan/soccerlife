@@ -48,6 +48,17 @@ const DIRS8: Array[Vector2] = [
 	Vector2(1, 0),
 ]
 
+## 공이 죽어 있는 시간(초) — 현실 경기는 90분 중 실제 플레이가 약 55~65분.
+## shortcut: 교체·부상·항의 시간은 없음, 판정 단계에서 더한다
+const DEAD_S := {
+	Restart.THROW: [5.0, 12.0],
+	Restart.GOAL_KICK: [14.0, 26.0],
+	Restart.CORNER: [18.0, 32.0],
+	Restart.FREE_KICK: [10.0, 30.0],
+	Restart.PENALTY: [45.0, 75.0],
+	Restart.KICKOFF: [40.0, 70.0],
+}
+
 ## +x 골 기준 칸별 xG (클래스 로드 때 한 번 — 스레드 시작 전)
 static var _xg_grid := _make_xg_grid()
 
@@ -196,7 +207,10 @@ var map: MatchInfluence
 var st := {}
 ## 프로파일 (헤드리스 측정용, tools/match_prof.gd): 켜면 구간별 µs 누적
 var prof_on := false
+var live_ticks := 0  # 공이 살아 있는 틱 (실제 플레이 시간)
 var prof := {}
+## 실험·시청 옵션: false면 재개 대기를 짧게(예전 방식). 테스트용
+var dead_time := true
 
 
 func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array, seed: int) -> void:
@@ -292,6 +306,7 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		"box_entries",
 		"ppda_pass",
 		"def_actions",
+		"ctrl_fail",
 		"press_starts",
 		"press_wins5",
 		"cp_losses",
@@ -480,6 +495,8 @@ func step() -> void:
 		_pf("ball", p0)
 	if owner >= 0:
 		st.poss_ticks[team[owner]] += 1
+	if restart == Restart.NONE:
+		live_ticks += 1
 	if half_ticks >= half_len and restart == Restart.NONE and shot == Shot.NONE:
 		if half == 1:
 			_new_half(2)
@@ -779,6 +796,35 @@ func _assign_chasers() -> void:
 				bt = tt
 				best = i
 		chaser[t] = best
+	# 패스가 날아가는 중: 받는 쪽보다 먼저 닿을 수 있을 때만 상대가 끊으러 간다 (아니면 자리·마크 유지)
+	if intended >= 0 and kicker >= 0:
+		var rt := team[intended]
+		var o := 1 - rt
+		var ci := chaser[o]
+		if ci >= 0:
+			var p_r := pass_target
+			var t_r := pos[intended].distance_to(p_r) / spd_max[intended]
+			var t_b := b.distance_to(p_r) / maxf(bv2.length(), 4.0)
+			var t_need := maxf(t_r, t_b)
+			var t_o := _intercept_time(ci, b, bv2)
+			if t_o > t_need - 0.15:
+				chaser[o] = -1
+
+
+## 선수 k가 굴러가는 공 길목에 닿는 가장 빠른 시간 (0.25초 간격 표본, 최대 3초)
+func _intercept_time(k: int, b: Vector2, bv: Vector2) -> float:
+	var sp := bv.length()
+	var dir := bv / maxf(sp, 0.01)
+	var tt := 0.0
+	while tt <= 3.0:
+		var travel := (
+			maxf(0.0, sp * tt - 0.5 * ROLL * tt * tt) if sp > ROLL * tt else sp * sp / (2.0 * ROLL)
+		)
+		var q := b + dir * travel
+		if pos[k].distance_to(q) - 0.9 <= spd_max[k] * tt * 0.85:
+			return tt
+		tt += 0.25
+	return 99.0
 
 
 # ---------------------------------------------------------------- 선수 두뇌 (10Hz / 4Hz)
@@ -1038,9 +1084,11 @@ func _on_ball(i: int) -> void:
 			if to_u(t, aim) > offside_u[t] and lead == 0:
 				continue  # 이미 오프사이드 위치인 동료에게는 안 줌
 			var da := p.distance_to(aim)
-			var loft := da > 32.0 or (da > 22.0 and poss_ax < 0.3)
+			var loft := da > 36.0 or (da > 26.0 and poss_ax < 0.3)
 			var pc := _pass_safety(i, p, aim, loft)
 			var skill := a_long[i] if loft else a_pass[i]
+			if loft:
+				pc *= 0.75 + 0.2 * skill  # 뜬 공은 받기·경합이 어렵다
 			pc *= 1.0 - da * 0.006 * (1.0 - skill)
 			pc *= 1.0 - 0.3 * _map_pressure(t, aim)
 			pc = clampf(pc, 0.02, 0.98)
@@ -1057,7 +1105,7 @@ func _on_ball(i: int) -> void:
 				best_tgt = aim
 				best_rcv = k
 				best_loft = loft
-	var hold := lerpf(0.25, 0.7, poss_ax) * (1.0 - 0.6 * press_now)
+	var hold := lerpf(0.45, 0.9, poss_ax) * (1.0 - 0.6 * press_now)
 	decide_at[i] = tick + int(hold * HZ)
 	match best_kind:
 		0:
@@ -1226,8 +1274,12 @@ func _shoot(i: int, xg: float, press: float, header: bool) -> void:
 				var s2 := 1.0 if rng.randf() < 0.5 else -1.0
 				aim = Vector3(g.x, rng.randf_range(0.2, 2.0), s2 * rng.randf_range(4.0, 7.0))
 		Shot.BLOCK:
-			var dv := Vector2.from_angle(rng.randf() * TAU)
-			aim = Vector3(p.x + dv.x * 15.0, 0.3, p.y + dv.y * 15.0)
+			if rng.randf() < 0.35:  # 몸 맞고 골라인 밖 → 코너
+				var sy := signf(p.y) if p.y != 0.0 else 1.0
+				aim = Vector3(g.x + signf(g.x) * 2.0, 0.5, sy * rng.randf_range(6.0, 16.0))
+			else:
+				var dv := Vector2.from_angle(rng.randf() * TAU)
+				aim = Vector3(p.x + dv.x * 15.0, 0.3, p.y + dv.y * 15.0)
 	_release(i)
 	shot = out
 	shot_team = t
@@ -1268,11 +1320,12 @@ func _try_tackle(i: int) -> void:
 	tackle_cd[i] = tick + int(1.0 * HZ)
 	var press_ax: float = axes[t][1]
 	var near_goal := to_u(t, pos[v]) < 25.0
-	if rng.randf() > 0.15 + 0.25 * press_ax + (0.3 if near_goal else 0.0):
+	# 붙었다고 매번 들어가지 않는다: 압박 성향·골문 근처일수록 자주 (나머지는 지연·견제)
+	if rng.randf() > 0.06 + 0.14 * press_ax + (0.2 if near_goal else 0.0):
 		return
 	var p_win := clampf(0.32 + 0.45 * (a_tackle[i] - a_drib[v]), 0.08, 0.75)
 	var r := rng.randf()
-	var p_foul := 0.03 + 0.05 * a_aggr[i]
+	var p_foul := 0.1 + 0.08 * a_aggr[i]
 	st.tackles[t] += 1
 	if to_u(1 - t, pos[v]) < 63.0:
 		st.def_actions[t] += 1
@@ -1479,28 +1532,56 @@ func _touch(i: int, in_box: bool, h: float, sp: float, b: Vector2) -> void:
 			return
 		_deflect(i, 0.5)
 		return
-	# 공중볼 헤더
-	if h > 1.2:
-		var opp_box := to_u(t, b) > 105.0 - BOX_D and absf(to_v(t, b)) < BOX_HW
-		var own_box := to_u(t, b) < BOX_D + 4.0
-		if opp_box and (is_cross or poss_team == t):
-			owner = -1
-			var xg := xg_at(t, b) * 0.55
-			st.headers = st.get("headers", 0) + 1
-			_shoot(i, xg, _pressure(1 - t, b, 2.0), true)
-			return
-		if own_box or rng.randf() < 0.3:
-			_clear(i)
-			return
-	var p := 0.55 + 0.4 * a_touch[i] - maxf(0.0, sp - 7.0) * 0.035
+	if h > 1.2 and _header(i, b):
+		return
+	# 자기 박스에서 크로스·컷백을 막으면 꽤 자주 골라인 밖 (코너)
+	var kt := team[kicker] if kicker >= 0 else -1
+	if kt == 1 - t and (is_cross or to_u(t, b) < 8.0) and to_u(t, b) < BOX_D and rng.randf() < 0.35:
+		_release(i)
+		b_vel = Vector3(-dirs[t] * rng.randf_range(5.0, 9.0), 1.5, signf(b.y + 0.01) * 3.0)
+		_offside_reset_if_opponent(i)
+		last_act = "block"
+		return
+	# 받기: 평범한 패스는 대부분 깔끔하게(터치 0.65 → 약 0.9), 빠르거나 뜬 공·압박일수록 흘림
+	var p := 0.78 + 0.2 * a_touch[i] - maxf(0.0, sp - 11.0) * 0.04
+	p -= 0.15 * _pressure(1 - t, b, 2.5)
 	if h > 0.7:
 		p -= 0.15
 	if i != intended and team[i] != (team[kicker] if kicker >= 0 else -1):
-		p *= 0.55 + 0.45 * a_inter[i]
+		p *= 0.5 + 0.4 * a_inter[i]  # 가로채기는 예상 못 한 공
 	if rng.randf() < clampf(p, 0.1, 0.97):
 		_gain(i)
 	else:
+		if i == intended:
+			st.ctrl_fail[t] += 1  # 받는 선수가 흘림 (패스 실패 원인 분해용)
 		_deflect(i, 0.45)
+
+
+## 공중볼 헤더: 처리했으면 true (상대 박스 헤딩슛·자기 박스 걷어내기·흘리기)
+func _header(i: int, b: Vector2) -> bool:
+	var t := team[i]
+	var opp_box := to_u(t, b) > 105.0 - BOX_D and absf(to_v(t, b)) < BOX_HW
+	var own_box := to_u(t, b) < BOX_D + 4.0
+	if opp_box and (is_cross or poss_team == t):
+		owner = -1
+		var xg := xg_at(t, b) * 0.55
+		st.headers = st.get("headers", 0) + 1
+		_shoot(i, xg, _pressure(1 - t, b, 2.0), true)
+		return true
+	if own_box and rng.randf() < 0.3:
+		# 급한 헤더는 뒤로 흘러 골라인 밖 (코너)
+		_release(i)
+		var gx := -dirs[t] * 1.0
+		b_vel = Vector3(
+			gx * rng.randf_range(6.0, 10.0), 3.0, signf(b.y + 0.01) * rng.randf_range(2.0, 6.0)
+		)
+		_offside_reset_if_opponent(i)
+		last_act = "clear"
+		return true
+	if own_box or rng.randf() < 0.3:
+		_clear(i)
+		return true
+	return false
 
 
 func _deflect(i: int, keep: float) -> void:
@@ -1541,7 +1622,7 @@ func _gk_save(i: int) -> void:
 			-signf(b_pos.x) * rng.randf_range(0.0, 6.0), 3.0, sz * rng.randf_range(4.0, 9.0)
 		)
 		if rng.randf() < 0.5:
-			b_vel = Vector3(signf(b_pos.x) * 1.5, 2.0, sz * 9.0)  # 옆으로 쳐내 골라인 밖 → 코너
+			b_vel = Vector3(signf(b_pos.x) * 5.0, 3.5, sz * 5.0)  # 골대 옆·위로 쳐내 골라인 밖 → 코너
 		last_act = "parry"
 		emit("save", t, i, {"held": false})
 
@@ -1604,13 +1685,18 @@ func _gain(i: int) -> void:
 	shot = Shot.NONE
 	is_cross = false
 	b_vel = Vector3.ZERO
-	decide_at[i] = tick + int(0.25 * HZ)
+	# 받고 공을 다루는 시간: 여유 있으면 길게(0.4~0.8초), 붙으면 빨리(원터치에 가깝게)
+	var pr := _pressure(1 - t, pos[i], 4.0)
+	decide_at[i] = tick + int(lerpf(0.8, 0.4, a_touch[i]) * (1.0 - 0.5 * pr) * HZ)
 
 
 # ---------------------------------------------------------------- 재개 (세트피스 정지 국면)
 
 
 func _begin_restart(kind: int, t: int, at: Vector2, wait: float) -> void:
+	if dead_time and DEAD_S.has(kind) and not (kind == Restart.KICKOFF and half_ticks < HZ):
+		var rg: Array = DEAD_S[kind]
+		wait = maxf(wait, rng.randf_range(rg[0], rg[1]) * match_s / 5400.0)
 	restart = kind
 	restart_team = t
 	restart_pos = at

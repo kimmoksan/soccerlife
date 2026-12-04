@@ -16,4 +16,6 @@ func _initialize() -> void:
 	keys.sort_custom(func(a, b): return s.prof[a] > s.prof[b])
 	for k in keys:
 		print("  %-12s %7.2fs  %5.1f%%" % [k, s.prof[k] / 1e6, 100.0 * s.prof[k] / tot])
+	print("st: ", JSON.stringify(s.st))
+	print("실제 플레이 시간 %.1f분" % (s.live_ticks / 3600.0))
 	quit()
