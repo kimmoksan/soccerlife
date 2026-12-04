@@ -15,7 +15,16 @@ const NONSENSE := [
 const DT := float(MatchSim.TEAM_EVERY) / MatchSim.HZ
 ## 이 이유 코드로 앵커에서 멀어진 건 정상 (추격·압박·마크·수신 등)
 const FAR_OK := [
-	"chase", "receive", "press", "jockey", "cover", "mark", "track_runner", "on_ball", "restart"
+	"chase",
+	"receive",
+	"press",
+	"jockey",
+	"cover",
+	"mark",
+	"track_runner",
+	"on_ball",
+	"restart",
+	"run"
 ]
 
 
@@ -186,6 +195,10 @@ static func report(s: MatchSim) -> Dictionary:
 		p.reaction_latency = snappedf(s.latency_sum[t] / maxf(s.latency_n[t], 1), 0.001)
 		p.interceptions = st.interceptions[t]
 		p.tackles = st.tackles[t]
+		var en := 0.0
+		for i in range(t * 11 + 1, t * 11 + 11):
+			en += s.energy[i]
+		p.stamina_end = snappedf(en / 10.0, 0.001)  # 필드 선수 평균 남은 체력
 		p.long_ball_ratio = snappedf(st.long_passes[t] / maxf(st.passes[t], 1), 0.001)
 		var ns := {}
 		for k in NONSENSE:

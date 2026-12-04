@@ -16,6 +16,16 @@ func _initialize() -> void:
 	keys.sort_custom(func(a, b): return s.prof[a] > s.prof[b])
 	for k in keys:
 		print("  %-12s %7.2fs  %5.1f%%" % [k, s.prof[k] / 1e6, 100.0 * s.prof[k] / tot])
+	for t in 2:
+		var ld := 0.0
+		for i in range(t * 11 + 1, t * 11 + 11):
+			ld += s.hi_load[i]
+		print(
+			(
+				"팀%d 고강도 부하 평균 %.0f, 남은 체력 %.3f"
+				% [t, ld / 10.0, s.result().metrics["home" if t == 0 else "away"].stamina_end]
+			)
+		)
 	print("st: ", JSON.stringify(s.st))
 	print("실제 플레이 시간 %.1f분" % (s.live_ticks / 3600.0))
 	quit()
