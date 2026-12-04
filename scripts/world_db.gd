@@ -2,6 +2,9 @@ extends RefCounted
 ## 세계 데이터: 유럽 8개국(실제 나라·도시) × 1·2부 12팀 = 192팀. 같은 rng 시드면 같은 세계.
 ## 리그명·구단명은 가상. 구단명 = 실제 도시 + 가상 별칭이고, 실제 구단에 흔한 접미사
 ## (유나이티드·시티·레알·아틀레티코·스포르팅·인테르·FC·AC 등)는 쓰지 않는다. 큰 도시는 여러 구단(더비).
+## 구단 전력(strength)은 선수(player_db.gd)에서 계산: 아래 공식 값은 선수 생성 목표이고, 생성 뒤 선수 기준으로 덮어쓴다.
+
+const PlayerDB := preload("res://scripts/player_db.gd")
 
 const TEAMS_PER_DIV := 12
 const EOK := 100_000_000  # 1억 원
@@ -292,7 +295,7 @@ const TIERS := [
 ]
 
 
-## {"countries": COUNTRIES, "clubs": [{id, name, city, country, div, strength, budget, tier, patience}, ...]}
+## {"countries": COUNTRIES, "clubs": [{id, name, city, country, div, strength, budget, tier, patience}, ...], "players": PlayerDB}
 static func generate(rng: RandomNumberGenerator) -> Dictionary:
 	var clubs := []
 	for c in COUNTRIES.size():
@@ -327,7 +330,12 @@ static func generate(rng: RandomNumberGenerator) -> Dictionary:
 					}
 				)
 			)
-	return {"countries": COUNTRIES, "clubs": clubs}
+	# 선수는 따로 시드(같은 세계 시드 → 같은 선수). rng 순서를 안 건드려야 기존 세계·일정이 그대로다
+	var players := PlayerDB.new()
+	players.generate(clubs, hash([rng.seed, "players"]))
+	for c in clubs:
+		c.strength = roundi(players.club_strength[c.id])
+	return {"countries": COUNTRIES, "clubs": clubs, "players": players}
 
 
 ## 구단 등급: 연간 예산 기준. shortcut: 명문은 원래 역사·우승 기록도 봐야 함, 기록 시스템 생기면 추가.
