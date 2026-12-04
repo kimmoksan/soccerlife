@@ -23,6 +23,9 @@ func _initialize() -> void:
 	var city = main.get_node("City")
 	_places(main, city)
 	_determinism()
+	_identity()
+	_difference()
+	_transit(city.gen)
 	_graph(city.gen, city.def.name)
 	check(
 		city.traffic.lane_graph_reachable() == city.traffic.lanes.size(),
@@ -36,6 +39,7 @@ func _initialize() -> void:
 	await _traffic(city)
 	_interiors(main, city)
 	_hooks(city)
+	_life(main, city)
 	print("city tests: OK" if failed == 0 else "city tests: %d FAILED" % failed)
 	quit(failed)
 
@@ -67,7 +71,7 @@ func _places(main: Node3D, city) -> void:
 
 
 func _determinism() -> void:
-	var d := CityDefs.get_def("리스본")
+	var d := CityDefs.get_def("이스탄불")
 	var a = CityGen.new().generate(d)
 	var b = CityGen.new().generate(d)
 	check(a.signature() == b.signature(), "같은 정의 → 같은 도시")
@@ -76,6 +80,80 @@ func _determinism() -> void:
 	var m1: Array = CityDefs.get_def("맨체스터").avenues_x
 	var m2: Array = CityDefs.get_def("맨체스터").avenues_x
 	check(m1 == m2, "자동 정의 결정성")
+
+
+func _identity() -> void:
+	## 모든 도시 정의에 정체성 항목이 다 있다 (손 정의 + 자동 정의 전부)
+	for c in CityDefs.HAND:
+		check(
+			CityDefs.missing(CityDefs.HAND[c]).is_empty(),
+			"%s 정체성 %s" % [c, CityDefs.missing(CityDefs.HAND[c])]
+		)
+	var n := 0
+	for country in WorldDB.COUNTRIES:
+		for c in country.cities:
+			var m := CityDefs.missing(CityDefs.get_def(c, country.name))
+			check(m.is_empty(), "%s 정체성 빠짐 %s" % [c, m])
+			n += 1
+	check(n > 100, "자동 정의 도시 %d개" % n)
+
+
+static func differ(a: Dictionary, b: Dictionary) -> Array:
+	## 두 도시가 갈리는 축 (지표 차가 기준을 넘는 것). 실루엣 축만 센다 (색은 안 셈)
+	var out := []
+	if absf(a.four_way - b.four_way) > 0.12:
+		out.append("교차로 형태")
+	if absf(a.bend - b.bend) > 0.8:
+		out.append("길 굽음")
+	if (
+		maxf(a.h_mean, b.h_mean) / maxf(minf(a.h_mean, b.h_mean), 0.1) > 1.35
+		or absf(a.h_p90 - b.h_p90) > 8.0
+	):
+		out.append("건물 높이")
+	if absf(a.relief - b.relief) > 15.0:
+		out.append("언덕")
+	if absf(a.water - b.water) > 0.05:
+		out.append("물")
+	if absf(a.alley - b.alley) > 0.06 or absf(a.block_cv - b.block_cv) > 0.5:
+		out.append("골목·블록")
+	return out
+
+
+func _difference() -> void:
+	## 기준 도시(이스탄불)와 비교 도시(맨체스터)는 실루엣 축 4개 이상에서 갈린다. 지도 PNG 도 남긴다
+	var ist = CityGen.new().generate(CityDefs.get_def("이스탄불"))
+	var man = CityGen.new().generate(CityDefs.get_def("맨체스터"))
+	var mi: Dictionary = ist.metrics()
+	var mm: Dictionary = man.metrics()
+	var axes := differ(mi, mm)
+	print("  이스탄불 %s" % _fmt(mi))
+	print("  맨체스터 %s" % _fmt(mm))
+	print("  갈리는 축 %d: %s" % [axes.size(), ", ".join(axes)])
+	check(axes.size() >= 4, "이스탄불 vs 맨체스터 실루엣 차이 (%d축)" % axes.size())
+	check(mi.bend > 1.0 and mm.bend < 0.1, "이스탄불 길은 굽고 맨체스터는 반듯 (%.2f / %.2f)" % [mi.bend, mm.bend])
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.godot/shots"))
+	ist.debug_map("res://.godot/shots/map_istanbul.png")
+	man.debug_map("res://.godot/shots/map_manchester.png")
+
+
+static func _fmt(m: Dictionary) -> String:
+	var parts := []
+	for k in m:
+		parts.append("%s %.2f" % [k, m[k]])
+	return " ".join(parts)
+
+
+func _transit(g) -> void:
+	## 페리가 해협 양쪽을 잇고, 페리를 타면 길로만 가는 것보다 짧거나 같다
+	check(g.ferries.size() >= 3, "페리 항로 %d개" % g.ferries.size())
+	for f in g.ferries:
+		var a: Vector2 = g.nodes[f.a]
+		var b: Vector2 = g.nodes[f.b]
+		check(signf(a.x - 400) != signf(b.x - 400), "페리가 해협을 건넘")
+		var by_ferry: float = g.path_length(a, b, true)
+		check(by_ferry <= g.path_length(a, b) + 0.1, "페리가 더 짧거나 같음")
+	var bridges: Array = g.roads.filter(func(r): return r.bridge)
+	check(bridges.size() >= 2, "다리 %d개" % bridges.size())
 
 
 func _graph(g, label: String) -> void:
@@ -109,6 +187,8 @@ func _all_cities() -> void:
 	var t0 := Time.get_ticks_msec()
 	var every := 1 if "--all-cities" in OS.get_cmdline_user_args() else 3
 	var seen := {}
+	var looks := {}  # 지형·길·스카이라인 조합
+	var ms := []
 	for country in WorldDB.COUNTRIES:
 		for c in country.cities:
 			if seen.has(c):
@@ -120,7 +200,25 @@ func _all_cities() -> void:
 			check(g.lots.size() > 3000, "%s 건물 %d" % [c, g.lots.size()])
 			check(g.landmarks.size() >= 2, "%s 랜드마크 %d" % [c, g.landmarks.size()])
 			_graph(g, c)
-	print("  all cities: %d개, %d ms" % [seen.size(), Time.get_ticks_msec() - t0])
+			var idn: Dictionary = g.def.identity
+			looks["%s/%s/%d" % [idn.terrain, idn.roads, roundi(idn.height_mul * 2)]] = true
+			ms.append(g.metrics())
+	# 자동 도시들도 서로 갈린다: 생김새 조합이 다양하고, 대부분의 쌍이 실루엣 2축 이상에서 다르다
+	var pairs := 0
+	var apart := 0
+	for i in ms.size():
+		for j in range(i + 1, ms.size()):
+			pairs += 1
+			if differ(ms[i], ms[j]).size() >= 2:
+				apart += 1
+	print(
+		(
+			"  all cities: %d개, %d ms, 생김새 조합 %d, 2축 이상 다른 쌍 %d%%"
+			% [seen.size(), Time.get_ticks_msec() - t0, looks.size(), apart * 100 / maxi(pairs, 1)]
+		)
+	)
+	check(looks.size() >= 12, "자동 도시 생김새 조합 %d" % looks.size())
+	check(apart * 100 >= pairs * 60, "자동 도시 쌍 60%% 이상이 2축 이상 다름 (%d/%d)" % [apart, pairs])
 
 
 func _perf(city) -> void:
@@ -139,10 +237,11 @@ func _perf(city) -> void:
 			]
 		)
 	)
-	check(s.gen_ms < 600, "생성 600ms 이내 (%.0f)" % s.gen_ms)
+	check(s.gen_ms < 1500, "생성 1.5초 이내 (%.0f)" % s.gen_ms)
 	check(s.build_ms < 6000, "도시 로드 6초 이내 (%.0f)" % s.build_ms)
 	check(s.chunk_ms_max < 80, "청크 하나 80ms 이내 (%.1f)" % s.chunk_ms_max)
-	check(s.instances_far < 120000, "원경 인스턴스 상한 (%d)" % s.instances_far)
+	# 이스탄불(3km, 휜 길은 조각내서 그림) 기준. 드로우콜은 타일 수만큼이라 인스턴스 수보다 덜 민감
+	check(s.instances_far < 300000, "원경 인스턴스 상한 (%d)" % s.instances_far)
 
 
 func _edge(main: Node3D, city) -> void:
@@ -196,7 +295,7 @@ func _traffic(city) -> void:
 			moving += 1
 	check(moving > 3, "차가 움직인다 (%d대)" % moving)
 	city.hour = 3.0
-	tr._manage(city.player_pos())
+	tr._manage(city.plan_pos())
 	check(int(tr.MAX_CARS * tr.density()) < 10, "새벽엔 차가 적다")
 	city.hour = 8.0
 	# 신호: 한 교차로에서 세로·가로가 동시에 초록이 아니다
@@ -234,7 +333,7 @@ func _interiors(main: Node3D, city) -> void:
 	)
 	# 심리스 가게: 가까이 가면 1층이 실내로 열리고, 안에 들어가면 둘러보기
 	var l: Dictionary = g.lots[shop]
-	main.player.position = Vector3(l.r.get_center().x, 1, l.r.get_center().y)
+	main.player.position = city.to_world(Vector3(l.r.get_center().x, 1, l.r.get_center().y))
 	city._update_shells(main.player.position)
 	city._update_target(main.player.position)
 	check(city.shells.has(shop), "가게 실내 열림")
@@ -254,3 +353,75 @@ func _hooks(city) -> void:
 	var tr: Dictionary = city.trip(Vector3(30, 0, -40), "transit")
 	check(t.minutes > 0 and t.cost > 0, "택시 시간·요금")
 	check(tr.cost < t.cost, "대중교통이 더 쌈")
+
+
+func _life(main: Node3D, city) -> void:
+	var tr = city.traffic
+	# 교차로 양보: 교차로 안에 옆 방향 차가 돌고 있으면 기다린다
+	var node: int = tr.lights.keys()[0]
+	var ins := []
+	for l in tr.lanes.size():
+		if tr.lanes[l].n1 == node:
+			ins.append(l)
+	var a: int = ins[0]
+	var b: int = -1
+	for l in ins:
+		if tr.lanes[l].v != tr.lanes[a].v:
+			b = l
+	check(b >= 0, "교차로에 두 방향 차선")
+	var me := {"lane": a, "next": tr.out_lanes[node][0]}
+	var other := {"lane": b, "next": tr.out_lanes[node][0]}
+	tr.busy[node] = [other]
+	check(tr._must_yield(me, tr.lanes[a]), "옆 방향 차가 교차로 안이면 양보")
+	tr.busy[node] = []
+	check(not tr._must_yield(me, tr.lanes[a]), "교차로가 비면 진입")
+	# 행인 횡단: 신호 있는 교차로 앞에서 건너기 시작 → 차 신호가 빨강일 때만 길 위로
+	var life = city.CityLife
+	var w: Dictionary = city.walkers[0]
+	var road := -1
+	for k in city.gen.roads.size():
+		var r: Dictionary = city.gen.roads[k]
+		if r.cars and not r.bridge and tr.has_light(r.n1) and r.b - r.a > 30:
+			road = k
+			break
+	w.road = road
+	w.fwd = true
+	life._side(city, w, city.gen.roads[road].rh + 1.0)
+	w.p = w.b
+	var started := false
+	for i in 40:  # 확률이라 몇 번 굴린다
+		w.cross = {}
+		if life._start_cross(city, w):
+			started = true
+			break
+	check(started, "행인이 횡단보도에서 건너기 시작")
+	var v: bool = city.gen.roads[road].v
+	tr.t = 0.0
+	while tr.light(w.cross.node, v) == 2:
+		tr.t += 1.0
+	w.node.visible = true
+	life.step(city, 0.1, city.plan_pos())
+	check(not w.cross.go, "차 신호 초록이면 행인은 기다림")
+	while tr.light(w.cross.node, v) != 2:
+		tr.t += 1.0
+	city.hour = 12.0
+	main.player.position = city.to_world(w.p) + Vector3(30, 1, 0)
+	life.step(city, 0.1, city.plan_pos())
+	check(w.cross.is_empty() or w.cross.go, "차 신호 빨강이면 건넘")
+	# 감독 알아보기: 명성이 높으면 가까이 간 행인이 멈춰서 말을 건다
+	var got := []
+	city.recognized.connect(func(info): got.append(info))
+	city.fame = 1.0
+	var w2: Dictionary = city.walkers[1]
+	w2.checked = false
+	w2.seen = 0.0
+	w2.node.visible = true
+	main.player.position = city.to_world(w2.p) + Vector3(1.5, 1, 0)
+	life._recognize(city, w2, city.plan_pos(), 0.1)
+	check(got.size() == 1 and w2.has("bubble"), "시민이 감독을 알아봄")
+	city.fame = 0.0
+	var w3: Dictionary = city.walkers[2]
+	w3.checked = false
+	main.player.position = city.to_world(w3.p) + Vector3(1.5, 1, 0)
+	life._recognize(city, w3, city.plan_pos(), 0.1)
+	check(got.size() == 1, "명성 0이면 못 알아봄")

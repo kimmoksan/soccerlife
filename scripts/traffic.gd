@@ -2,7 +2,9 @@ extends Node3D
 ## NPC 교통: 길 그래프 → 차선 그래프(방향 있는 간선), 신호등, 시간대별 차량 수.
 ## 플레이어 근처(SIM_R)에서만 차를 굴리고, 멀어지면 회수해 다른 곳에 다시 낸다.
 ## 차는 차선을 따라가고, 교차로에서는 베지어 곡선으로 돈다. 앞차·빨간불·플레이어 앞에서 선다.
-## shortcut: 교차로 안 충돌 회피는 신호만 믿는다(비보호 좌회전 양보 없음). 끼어들기·차선 변경 없음
+## 교차로 양보: 교차로 안에 이미 도는 차가 있으면, 옆 방향 차와 마주 오는 차를 가로지르는(우측통행 좌회전) 차는 기다린다.
+## 횡단보도를 건너는 행인 앞에서도 선다. 차선·위치는 설계 좌표, 그릴 때만 휜 월드로 옮긴다.
+## shortcut: 끼어들기·차선 변경 없음
 
 const CAR_COLORS := ["e8505b", "3fa7d6", "f5f5f0", "38404f", "9aa3ad", "59c3a5", "f2a541", "2b3a67"]
 const TAXI := "f6d55c"
@@ -21,6 +23,8 @@ var chunk_lanes := {}
 var cars: Array = []  # {body, lane, s, speed, len, turn, next, u, tlen, c}
 var pool: Array = []
 var lane_cars := {}  # lane → [car]
+var busy := {}  # 교차로 노드 → 지금 그 안을 도는 차들
+var left := false  # 좌측통행
 var t := 0.0
 var _tick := 0.0
 var _heads: MultiMeshInstance3D
@@ -32,14 +36,15 @@ func setup(c: Node3D) -> void:
 	gen = c.gen
 	name = "Traffic"
 	_rng.seed = c.def.seed + 1
-	var left: bool = c.def.get("drive_left", c.CityDefs.country_of(c.def).drive_left)
+	left = c.def.get("drive_left", c.CityDefs.country_of(c.def).drive_left)
 	out_lanes.resize(gen.nodes.size())
 	for i in out_lanes.size():
 		out_lanes[i] = []
 	var deg := PackedInt32Array()
 	deg.resize(gen.nodes.size())
+	var main_net := _largest_car_net()  # 차가 못 빠져나오는 외딴 길(보행 구역에 갇힌 길)은 뺀다
 	for r in gen.roads:
-		if not r.cars:
+		if not r.cars or not main_net.has(r.n0):
 			continue
 		deg[r.n0] += 1
 		deg[r.n1] += 1
@@ -78,9 +83,35 @@ func setup(c: Node3D) -> void:
 	_heads.multimesh = MultiMesh.new()
 	_heads.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_heads.multimesh.use_colors = true
-	_heads.multimesh.mesh = c._unit
-	_heads.material_override = c._inst_mat(true)
+	_heads.multimesh.mesh = c.unit
+	_heads.material_override = c.inst_mat(true)
 	add_child(_heads)
+
+
+func _largest_car_net() -> Dictionary:
+	## 차 다니는 길로 이어진 교차로 묶음 중 가장 큰 것 (노드 → true)
+	var adj := {}
+	for r in gen.roads:
+		if r.cars:
+			adj.get_or_add(r.n0, []).append(r.n1)
+			adj.get_or_add(r.n1, []).append(r.n0)
+	var best := {}
+	var seen := {}
+	for n in adj:
+		if seen.has(n):
+			continue
+		var comp := {n: true}
+		var stack := [n]
+		seen[n] = true
+		while not stack.is_empty():
+			for m in adj[stack.pop_back()]:
+				if not seen.has(m):
+					seen[m] = true
+					comp[m] = true
+					stack.append(m)
+		if comp.size() > best.size():
+			best = comp
+	return best
 
 
 func _inset(n: int, v: bool) -> float:
@@ -108,23 +139,23 @@ func density() -> float:
 
 func _physics_process(delta: float) -> void:
 	t += delta
-	var p: Vector3 = city.player_pos()
+	var p: Vector3 = city.plan_pos()
 	_tick += delta
 	if _tick > 0.5:
 		_tick = 0.0
 		_manage(p)
 		_draw_lights(p)
-	var obstacles := [p]
-	if city.driving:
-		obstacles = [city.car.position]
+	var obstacles: Array = [city.to_plan(city.car.position) if city.driving else p]
+	obstacles.append_array(city.CityLife.crossing_points(city))
 	for car in cars:
 		_drive(car, delta, obstacles)
 
 
 func _manage(p: Vector3) -> void:
+	## p: 플레이어 (설계 좌표)
 	for i in range(cars.size() - 1, -1, -1):
 		var car: Dictionary = cars[i]
-		if car.body.position.distance_to(p) > SIM_R + 40:
+		if car.pp.distance_to(p) > SIM_R + 40:
 			_remove(i)
 	var want := int(MAX_CARS * density())
 	var tries := 0
@@ -185,7 +216,9 @@ func _spawn(lane: int, s: float) -> void:
 		"next": -1,
 		"u": 0.0,
 		"tlen": 1.0,
-		"taxi": taxi
+		"taxi": taxi,
+		"pp": Vector3.ZERO,
+		"dir": Vector3.FORWARD
 	}
 	cars.append(car)
 	_lane_add(lane, car)
@@ -223,6 +256,7 @@ func _remove(i: int) -> void:
 	_lane_del(car.lane, car)
 	if car.turn:
 		_lane_del(car.next, car)
+		busy.get(lanes[car.lane].n1, []).erase(car)
 	car.body.visible = false
 	car.body.process_mode = Node.PROCESS_MODE_DISABLED
 	car.body.position = Vector3(0, -50, 0)
@@ -275,8 +309,10 @@ func _drive(car: Dictionary, delta: float, obstacles: Array) -> void:
 			for o in lane_cars.get(car.next, []):
 				if o != car and o.s < 6.0:
 					gap = minf(gap, to_end + o.s - o.len)
-	var pos: Vector3 = car.body.position
-	var fwd: Vector3 = -car.body.global_basis.z
+			if to_end < 8.0 and _must_yield(car, ln):  # 교차로 안 차에게 양보
+				gap = minf(gap, to_end - 0.5)
+	var pos: Vector3 = car.pp
+	var fwd: Vector3 = car.dir
 	for ob in obstacles:  # 플레이어(걷거나 운전 중) 앞에서 멈춤
 		var d: Vector3 = ob - pos
 		d.y = 0
@@ -290,6 +326,7 @@ func _drive(car: Dictionary, delta: float, obstacles: Array) -> void:
 		car.u += step / car.tlen
 		if car.u >= 1.0:
 			car.turn = false
+			busy.get(ln.n1, []).erase(car)
 			_lane_del(car.lane, car)
 			car.lane = car.next
 			car.next = -1
@@ -305,6 +342,7 @@ func _drive(car: Dictionary, delta: float, obstacles: Array) -> void:
 			else:
 				car.turn = true
 				car.u = 0.0
+				busy.get_or_add(ln.n1, []).append(car)
 				var nx: Dictionary = lanes[car.next]
 				car.tlen = maxf(ln.p1.distance_to(nx.p0) * 1.15, 1.0)
 				_lane_add(car.next, car)
@@ -322,16 +360,45 @@ func _place(car: Dictionary) -> void:
 		var b: Vector3 = nx.p0
 		var ctrl := (a + b) / 2
 		if ln.v != nx.v:  # 꺾을 때: 두 차선 직선이 만나는 점
-			ctrl = Vector3(a.x, 0, b.z) if ln.v else Vector3(b.x, 0, a.z)
+			ctrl = (
+				Vector3(a.x, (a.y + b.y) / 2, b.z) if ln.v else Vector3(b.x, (a.y + b.y) / 2, a.z)
+			)
 		var u: float = car.u
 		pos = a.lerp(ctrl, u).lerp(ctrl.lerp(b, u), u)
 		dir = (ctrl - a).lerp(b - ctrl, u)
 	else:
 		pos = ln.p0 + ln.dir * car.s
-		dir = ln.dir
+		dir = ln.p1 - ln.p0
 	if dir.length() < 0.01:
 		dir = ln.dir
-	car.body.global_transform = Transform3D(Basis.looking_at(dir.normalized()), pos)
+	pos = city.ground(pos)  # 언덕·다리 높이
+	car.pp = pos
+	car.dir = Vector3(dir.x, 0, dir.z).normalized()
+	# 앞뒤 높이차로 기울기, 휜 도시는 그 자리 기울기로 방향을 돌린다
+	var ahead: Vector3 = city.ground(pos + car.dir * 2.0)
+	var d3 := Vector3(car.dir.x * 2.0, ahead.y - pos.y, car.dir.z * 2.0)
+	var w: Transform3D = city.Batch.to_world(Transform3D(Basis(), pos))
+	car.body.global_transform = Transform3D(Basis.looking_at((w.basis * d3).normalized()), w.origin)
+
+
+func _crosses(lane: int, next: int) -> bool:
+	## 마주 오는 차선을 가로지르는 회전 (우측통행 좌회전 / 좌측통행 우회전)
+	if next < 0:
+		return false
+	var y: float = lanes[lane].dir.cross(lanes[next].dir).y
+	return (y > 0.5) != left
+
+
+func _must_yield(car: Dictionary, ln: Dictionary) -> bool:
+	for o in busy.get(ln.n1, []):
+		if o == car:
+			continue
+		var ol: Dictionary = lanes[o.lane]
+		if ol.v != ln.v:  # 옆 방향에서 들어온 차
+			return true
+		if ol.dir.dot(ln.dir) < -0.9 and (_crosses(car.lane, car.next) or _crosses(o.lane, o.next)):
+			return true  # 마주 오는 차와 길이 엇갈림
+	return false
 
 
 func _draw_lights(p: Vector3) -> void:
@@ -344,7 +411,7 @@ func _draw_lights(p: Vector3) -> void:
 		if np.distance_to(Vector2(p.x, p.z)) > 150:
 			continue
 		var rh: Vector2 = gen.node_rh[n]
-		var corner := Vector3(np.x + rh.y + 1.0, 0, np.y + rh.x + 1.0)
+		var corner: Vector3 = city.ground(Vector3(np.x + rh.y + 1.0, 0, np.y + rh.x + 1.0))
 		b.box(corner + Vector3(0, 1.9, 0), Vector3(0.18, 3.8, 0.18), pole_c)
 		b.box(corner + Vector3(0, 3.6, -0.3), Vector3(0.45, 0.45, 0.3), cols[light(n, true)])
 		b.box(corner + Vector3(-0.3, 3.6, 0), Vector3(0.3, 0.45, 0.45), cols[light(n, false)])
