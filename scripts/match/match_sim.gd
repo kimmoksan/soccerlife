@@ -112,6 +112,8 @@ var seq_prog := PackedInt32Array([0, 0])
 var seq_from := PackedInt32Array([-1, -1])
 var otl_live := false  # 날아가는 공이 라인 뒤 넘기기인가
 var run_until := PackedInt32Array()  # 주고 달리기 끝나는 틱
+var lay_to := PackedInt32Array()  # 서드맨: 받자마자 내줄 동료 (-1 없음)
+var lay_until := PackedInt32Array()
 var run_tgt := PackedVector2Array()
 
 # 능력치 파생값 (0~1)
@@ -259,6 +261,9 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		arr.resize(N)
 	search_off.resize(N)
 	run_until.resize(N)
+	lay_to.resize(N)
+	lay_to.fill(-1)
+	lay_until.resize(N)
 	energy.resize(N)
 	energy.fill(1.0)
 	drain_k.resize(N)
@@ -343,6 +348,8 @@ func _init(tac_a: Dictionary, tac_b: Dictionary, squad_a: Array, squad_b: Array,
 		"crosses",
 		"takeons",
 		"takeons_ok",
+		"third_man",
+		"third_man_ok",
 		"obligations"
 	]:
 		st[k] = [0, 0]
@@ -1067,6 +1074,8 @@ func _separate(i: int) -> void:
 func _on_ball(i: int) -> void:
 	if cal_drib >= 0.0 and team[i] == cal_dt:
 		_cal_drib(true)
+	if _lay_off(i):
+		return
 	var t := team[i]
 	var p := pos[i]
 	var g := goal_of(t)
@@ -1095,6 +1104,7 @@ func _on_ball(i: int) -> void:
 	var best_loft := false
 	var best_otl := false  # 라인 뒤 넘기기 후보였나 (계측)
 	var best_pc := 0.0
+	var best_lay := -1  # 서드맨 내줄 동료
 	var v_here := _value(t, p)
 	var is_gk := i % 11 == 0
 	if debug:
@@ -1184,6 +1194,28 @@ func _on_ball(i: int) -> void:
 				best_rcv = k
 				best_loft = loft
 				best_pc = pc
+				best_lay = -1
+			# 서드맨: 마크당한 동료 발밑으로 → 그가 원터치로 앞쪽 빈 동료에게 (압박 탈출 §8.4)
+			if lead == 0 and not loft and pc > 0.5 and dd < 25.0 and k % 11 != 0:
+				var lay := _third_man(i, k, cu)
+				if lay[0] >= 0:
+					var pc3: float = pc * lay[1]
+					var m: int = lay[0]
+					var prog3 := (to_u(t, pos[m]) - cu) / 105.0
+					var u3 := (
+						pow(pc3, alpha) * (_value(t, pos[m]) + prog3 * direct + keepv)
+						- (1.0 - pc3) * loss_cost
+					)
+					u3 += prog3 * 0.03 * r[MatchTactics.RISK] + rng.randf() * temp
+					if u3 > best_u:
+						best_u = u3
+						best_kind = 2
+						best_otl = false
+						best_tgt = aim
+						best_rcv = k
+						best_loft = false
+						best_pc = pc3
+						best_lay = m
 	# 오픈 플레이 크로스: 측면 끝에서 니어·파 포스트로. 그 지점 공중볼 경합(헤딩 + GK 공중 장악)으로 성공 확률
 	var side_v := to_v(t, p)
 	var best_cross := false
@@ -1238,6 +1270,7 @@ func _on_ball(i: int) -> void:
 				best_loft = true
 				best_pc = pc
 				best_cross = true
+				best_lay = -1
 	# 라인 뒤로 넘기기 (§8.4 공격 반응): 상대 라인이 높고 뒷공간이 넓으면, 라인 근처 동료와 수비의 경주
 	var line_u := offside_u[t]
 	if 105.0 - line_u > 18.0:
@@ -1279,6 +1312,7 @@ func _on_ball(i: int) -> void:
 				best_otl = true
 				best_pc = pc
 				best_cross = false
+				best_lay = -1
 	if prof_on:  # 판단 분포 계측: 팀_구역(0~2)_종류
 		var zk := (
 			"dec_%d_%d_%d" % [t, clampi(int(cu / 35.0), 0, 2), best_kind + (4 if best_otl else 0)]
@@ -1310,6 +1344,10 @@ func _on_ball(i: int) -> void:
 				st.crosses[t] += 1
 			if best_otl:
 				st.otl_att[t] += 1
+			if best_lay >= 0:
+				lay_to[best_rcv] = best_lay
+				lay_until[best_rcv] = tick + int(2.5 * HZ)
+				st.third_man[t] += 1
 			_give_and_go(i, best_tgt, best_loft, press_now)
 		3:
 			_shoot(i, xg, press_now, false)
@@ -1349,6 +1387,42 @@ func _takeon_def(i: int, aim: Vector2) -> int:
 ## 돌파 성공 확률. 임시 결정: 같은 능력이면 약 50% (현실 돌파 성공률 45~55%)
 func _takeon_p(i: int, k: int, press: float) -> float:
 	return clampf(0.5 + 0.6 * (a_drib[i] - a_tackle[k]) - 0.15 * press, 0.15, 0.85)
+
+
+## 서드맨 후보: k가 받아서 원터치로 줄 수 있는, 지금 공보다 앞(+5m) 동료 중 가장 안전한 쪽. [동료, 성공 확률]
+## shortcut: 내주는 패스 안전도는 지금 위치 기준(공이 가는 동안 움직임 무시), 실측 cal로 다시 볼 것
+func _third_man(i: int, k: int, cu: float) -> Array:
+	var t := team[i]
+	var best := -1
+	var best_p := 0.0
+	for m in range(t * 11 + 1, t * 11 + 11):
+		if m == i or m == k:
+			continue
+		var um := to_u(t, pos[m])
+		var dm := pos[k].distance_to(pos[m])
+		if um < cu + 5.0 or dm < 5.0 or dm > 22.0 or um > offside_u[t]:
+			continue
+		var pm := _pass_safety(k, pos[k], pos[m], false) * (1.0 - 0.3 * _map_pressure(t, pos[m]))
+		pm *= 0.9 + 0.08 * a_pass[k]  # 원터치는 조금 어렵다
+		if pm > best_p:
+			best_p = pm
+			best = m
+	return [best, best_p] if best_p > 0.5 else [-1, 0.0]
+
+
+## 계획된 서드맨 내주기 실행. 아직 열려 있으면 원터치 패스 (true), 아니면 평소 판단
+func _lay_off(i: int) -> bool:
+	var m := lay_to[i]
+	lay_to[i] = -1
+	if m < 0 or lay_until[i] < tick or team[m] != team[i]:
+		return false
+	var pm := _pass_safety(i, pos[i], pos[m], false)
+	if pm < 0.5:
+		return false
+	st.third_man_ok[team[i]] += 1
+	_kick_pass(i, m, pos[m], false, _pressure(1 - team[i], pos[i], 2.5))
+	decide_at[i] = tick + int(0.5 * HZ)
+	return true
 
 
 func _cal_drib(kept: bool) -> void:
@@ -1990,6 +2064,8 @@ func _gain(i: int) -> void:
 	# 받고 공을 다루는 시간: 여유 있으면 길게(0.4~0.8초), 붙으면 빨리(원터치에 가깝게)
 	var pr := _pressure(1 - t, pos[i], 4.0)
 	decide_at[i] = tick + int(lerpf(0.8, 0.4, a_touch[i]) * (1.0 - 0.5 * pr) * HZ)
+	if lay_to[i] >= 0 and lay_until[i] > tick:
+		decide_at[i] = tick + int(0.15 * HZ)  # 서드맨 내주기는 원터치
 
 
 # ---------------------------------------------------------------- 재개 (세트피스 정지 국면)
