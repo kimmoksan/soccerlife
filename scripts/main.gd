@@ -84,7 +84,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	cam_pivot.position = player.position + Vector3(0, 1.1, 0)
+	cam_pivot.position = player.position + Vector3(0, 0.75, 0)  # 눈높이 약 1.65m
 	player.cam_yaw = cam_pivot.rotation.y
 
 
@@ -325,38 +325,35 @@ func _build_place(p: Dictionary) -> void:
 	area.body_exited.connect(func(b): if b == player: _exit(p))
 
 
-## 머리 큰 SD 캐릭터 (임시). 발바닥이 pos.
+## 카툰 5~6등신 사람 (임시, 키 약 1.8m · 머리 0.33m). 발바닥이 pos. Tripo 모델로 교체 예정
 func _make_chibi(parent: Node3D, pos: Vector3, shirt: Color, hair: Color, yaw := 0.0) -> Node3D:
 	var root := Node3D.new()
 	root.position = pos
 	root.rotation.y = yaw
 	parent.add_child(root)
-	var legs := CylinderMesh.new()
-	legs.top_radius = 0.22
-	legs.bottom_radius = 0.2
-	legs.height = 0.4
-	_mesh(legs, Color("2a2a35"), Vector3(0, 0.2, 0), true, root)
-	var body := CapsuleMesh.new()
-	body.radius = 0.3
-	body.height = 0.75
-	_mesh(body, shirt, Vector3(0, 0.68, 0), true, root)
-	var head := SphereMesh.new()
-	head.radius = 0.48
-	head.height = 0.96
-	_mesh(head, Color("f5d0b0"), Vector3(0, 1.45, 0), true, root)
+	for x in [-0.1, 0.1]:  # 다리 0.85m
+		var leg := CylinderMesh.new()
+		leg.top_radius = 0.085
+		leg.bottom_radius = 0.07
+		leg.height = 0.85
+		_mesh(leg, Color("2a2a35"), Vector3(x, 0.425, 0), true, root)
+	var body := CapsuleMesh.new()  # 몸통 0.85~1.47m
+	body.radius = 0.2
+	body.height = 0.68
+	_mesh(body, shirt, Vector3(0, 1.15, 0), true, root)
+	for x in [-0.26, 0.26]:  # 팔
+		var arm := CapsuleMesh.new()
+		arm.radius = 0.06
+		arm.height = 0.62
+		_mesh(arm, shirt.darkened(0.1), Vector3(x, 1.13, 0), true, root)
+	var head := SphereMesh.new()  # 머리 1.47~1.8m
+	head.radius = 0.15
+	head.height = 0.33
+	_mesh(head, Color("f5d0b0"), Vector3(0, 1.63, 0), true, root)
 	var hair_mesh := SphereMesh.new()
-	hair_mesh.radius = 0.5
-	hair_mesh.height = 0.62
-	_mesh(hair_mesh, hair, Vector3(0, 1.68, 0.06), true, root)
-	var back_hair := SphereMesh.new()  # 뒤통수
-	back_hair.radius = 0.46
-	back_hair.height = 0.8
-	_mesh(back_hair, hair, Vector3(0, 1.5, 0.1), true, root)
-	for x in [-0.16, 0.16]:
-		var eye := SphereMesh.new()
-		eye.radius = 0.06
-		eye.height = 0.12
-		_mesh(eye, Color("1c1c24"), Vector3(x, 1.45, -0.44), false, root)
+	hair_mesh.radius = 0.16
+	hair_mesh.height = 0.2
+	_mesh(hair_mesh, hair, Vector3(0, 1.72, 0.02), true, root)
 	return root
 
 
@@ -396,7 +393,7 @@ func _build_player() -> void:
 	camera.fov = 65
 	camera.h_offset = 0.6
 	cam_arm.add_child(camera)
-	cam_pivot.position = player.position + Vector3(0, 1.1, 0)
+	cam_pivot.position = player.position + Vector3(0, 0.75, 0)  # 눈높이 약 1.65m
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if style.ink_edges:
 		var quad := MeshInstance3D.new()
