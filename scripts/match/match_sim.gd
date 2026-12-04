@@ -219,6 +219,8 @@ var st := {}
 var prof_on := false
 var live_ticks := 0  # 공이 살아 있는 틱 (실제 플레이 시간)
 var prof := {}
+var cal_pc := -1.0  # 계측: 마지막 패스의 예측 성공률
+var cal_loft := false
 ## 실험·시청 옵션: false면 재개 대기를 짧게(예전 방식). 테스트용
 var dead_time := true
 
@@ -1070,6 +1072,7 @@ func _on_ball(i: int) -> void:
 	var best_rcv := -1
 	var best_loft := false
 	var best_otl := false  # 라인 뒤 넘기기 후보였나 (계측)
+	var best_pc := 0.0
 	var v_here := _value(t, p)
 	var is_gk := i % 11 == 0
 	if debug:
@@ -1136,7 +1139,7 @@ func _on_ball(i: int) -> void:
 			var pc := _pass_safety(i, p, aim, loft)
 			var skill := a_long[i] if loft else a_pass[i]
 			if loft:
-				pc *= 0.75 + 0.2 * skill  # 뜬 공은 받기·경합이 어렵다
+				pc *= 0.6 + 0.2 * skill  # 뜬 공은 받기·경합이 어렵다 (실측 성공률에 맞춤: 예측 0.8 → 실제 0.62였음)
 			pc *= 1.0 - da * 0.006 * (1.0 - skill)
 			pc *= 1.0 - 0.3 * _map_pressure(t, aim)
 			pc = clampf(pc, 0.02, 0.98)
@@ -1154,6 +1157,7 @@ func _on_ball(i: int) -> void:
 				best_tgt = aim
 				best_rcv = k
 				best_loft = loft
+				best_pc = pc
 	# 라인 뒤로 넘기기 (§8.4 공격 반응): 상대 라인이 높고 뒷공간이 넓으면, 라인 근처 동료와 수비의 경주
 	var line_u := offside_u[t]
 	if 105.0 - line_u > 18.0:
@@ -1193,6 +1197,7 @@ func _on_ball(i: int) -> void:
 				best_rcv = k
 				best_loft = true
 				best_otl = true
+				best_pc = pc
 	if prof_on:  # 판단 분포 계측: 팀_구역(0~2)_종류
 		var zk := (
 			"dec_%d_%d_%d" % [t, clampi(int(cu / 35.0), 0, 2), best_kind + (4 if best_otl else 0)]
@@ -1213,6 +1218,8 @@ func _on_ball(i: int) -> void:
 		2:
 			_kick_pass(i, best_rcv, best_tgt, best_loft, press_now)
 			otl_live = best_otl
+			cal_pc = best_pc if prof_on else -1.0
+			cal_loft = best_loft
 			if best_otl:
 				st.otl_att[t] += 1
 			_give_and_go(i, best_tgt, best_loft, press_now)
@@ -1290,6 +1297,9 @@ func _pass_safety(i: int, a: Vector2, b: Vector2, loft: bool) -> float:
 	var ab := b - a
 	var l2 := ab.length_squared()
 	var risk := 0.0
+	var dd := sqrt(l2)
+	# 실제 땅볼 속도(_kick_pass와 같은 식)의 평균으로 도달 시간, 수비 도달 거리는 추격 판정(_intercept_time)과 같은 0.85·최고속
+	var bsp := (sqrt(100.0 + 2.0 * ROLL * dd) + 10.0) * 0.5 if not loft else 18.0
 	for k in range(o * 11, o * 11 + 11):
 		var q := pos[k]
 		var tt := clampf((q - a).dot(ab) / l2, 0.0, 1.0)
@@ -1297,8 +1307,8 @@ func _pass_safety(i: int, a: Vector2, b: Vector2, loft: bool) -> float:
 			continue  # 띄운 공은 낙하 지점 근처만
 		var c := a + ab * tt
 		var dist := q.distance_to(c)
-		var ball_t := sqrt(l2) * tt / 14.0
-		var reach := 1.2 + spd_max[k] * ball_t * 0.45
+		var ball_t := dd * tt / bsp
+		var reach := 1.2 + spd_max[k] * maxf(ball_t - 0.2, 0.0) * 0.85
 		if dist < reach:
 			risk += (1.0 - dist / reach) * (0.9 if k % 11 != 0 else 0.6)
 	return clampf(1.0 - risk, 0.0, 1.0)
@@ -1796,6 +1806,15 @@ func _gain(i: int) -> void:
 	if _offside_called(i):
 		return
 	offside_mask = 0
+	if cal_pc >= 0.0 and kicker >= 0 and intended >= 0 and owner < 0:  # 계측: 예측 성공률 vs 실제
+		var ck := "cal_%s%d" % ["L" if cal_loft else "G", clampi(int(cal_pc * 10.0), 0, 9)]
+		var cv: Array = prof.get(ck, [0, 0, 0, 0])
+		cv[0] += 1
+		cv[1] += 1 if team[kicker] == t else 0
+		cv[2] += 1 if team[kicker] != t and last_touch == intended else 0  # 받는 선수가 놓침
+		cv[3] += 1 if team[kicker] != t and last_touch == kicker else 0  # 아무도 안 건드림(빗나감·늦음)
+		prof[ck] = cv
+		cal_pc = -1.0
 	if kicker >= 0 and team[kicker] == t and intended >= 0 and owner < 0:
 		st.passes_ok[t] += 1
 		if to_u(t, pos[i]) - pass_from_u > 10.0:
