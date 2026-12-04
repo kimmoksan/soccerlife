@@ -33,6 +33,7 @@ static func update(s: MatchSim, i: int) -> void:
 	var scan := s.tick >= s.scan_at[i]
 	if scan:
 		var iv := lerpf(2.0, 0.6, s.a_scan[i])
+		iv *= 1.0 + 0.5 * (1.0 - s.energy[i])  # 지치면 덜 둘러본다
 		if p.distance_squared_to(b) > 900.0:
 			iv *= 1.4  # 공이 멀면 덜 자주
 		s.scan_at[i] = s.tick + int(iv * MatchSim.HZ)
