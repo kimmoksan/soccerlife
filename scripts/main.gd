@@ -30,6 +30,7 @@ const MOUSE_SENS := 0.003
 
 var style: Dictionary = STYLES.sd
 var career = CareerScript.new()
+var city  # city.gd
 var font := SystemFont.new()
 var player: CharacterBody3D
 var camera: Camera3D
@@ -55,7 +56,12 @@ func _ready() -> void:
 	font.font_names = PackedStringArray(["Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo"])
 	_setup_input()
 	_build_environment()
-	CityScript.new().build(self)  # 땅·도로·건물·소품·행인
+	city = CityScript.new()
+	city.build(self)  # 땅·도로·건물·소품·행인
+	# 교통 위반·사고 → 벌금은 잔고에서, 평판·스캔들은 인생 시뮬
+	city.incident.connect(
+		func(kind, fine, _info): _toast(" ".join(career.life.on_incident(career, kind, fine)))
+	)
 	for p in PLACES:
 		_build_place(p)
 	_build_npcs()
